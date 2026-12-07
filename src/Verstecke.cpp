@@ -1,0 +1,184 @@
+// Verstecke.cpp – RunOnce (Registry), Aufgabenplanung (COM) und Dienste (Registry), nur lesend
+#include "Verstecke.h"
+#include "Common.h"
+
+#include <taskschd.h>
+#include <oleauto.h>
+
+namespace wd {
+
+namespace {
+
+std::wstring Umgebung(const std::wstring& s) {
+    wchar_t buf[4096];
+    DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf, static_cast<DWORD>(std::size(buf)));
+    return (n > 0 && n <= std::size(buf)) ? std::wstring(buf) : s;
+}
+
+std::wstring RegText(HKEY h, const wchar_t* unter, const wchar_t* name) {
+    wchar_t buf[2048] = {};
+    DWORD n = sizeof(buf);
+    if (RegGetValueW(h, unter, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, buf, &n) != ERROR_SUCCESS)
+        return {};
+    return buf;
+}
+
+void RunOnceLesen(VersteckStand& r, HKEY wurzel, REGSAM ansicht, const wchar_t* praefix) {
+    HKEY h = nullptr;
+    if (RegOpenKeyExW(wurzel, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 0, KEY_READ | ansicht, &h) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[1024];
+        DWORD n = static_cast<DWORD>(std::size(name));
+        LSTATUS s = RegEnumValueW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr);
+        if (s != ERROR_SUCCESS) break;
+        const std::wstring befehl = RegText(h, nullptr, name);
+        if (!befehl.empty()) r[praefix + std::wstring(name)] = {befehl, ProgrammAusBefehl(befehl)};
+    }
+    RegCloseKey(h);
+}
+
+std::wstring DienstPfad(std::wstring p) {
+    wchar_t win[MAX_PATH] = {};
+    GetWindowsDirectoryW(win, MAX_PATH);
+    if (BeginntMit(p, L"\\??\\")) p = p.substr(4);
+    const std::wstring klein = Klein(p);
+    if (BeginntMit(klein, L"\\systemroot\\")) return std::wstring(win) + p.substr(11);
+    if (BeginntMit(klein, L"system32\\") || BeginntMit(klein, L"syswow64\\")) return std::wstring(win) + L"\\" + p;
+    return ProgrammAusBefehl(p);
+}
+
+std::optional<VersteckStand> DiensteLesen() {
+    HKEY dienste = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services", 0, KEY_READ, &dienste) != ERROR_SUCCESS)
+        return std::nullopt;
+    VersteckStand r;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[512];
+        DWORD n = static_cast<DWORD>(std::size(name));
+        if (RegEnumKeyExW(dienste, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        DWORD typ = 0, groesse = sizeof(typ);
+        if (RegGetValueW(dienste, name, L"Type", RRF_RT_REG_DWORD, nullptr, &typ, &groesse) != ERROR_SUCCESS) continue;
+        // Nur echte Dienste und Treiber; Benutzer-Instanzen (0x80) ändern ihren Namen bei jeder Anmeldung
+        if (!(typ & 0x33) || (typ & 0x80)) continue;
+        std::wstring bild = RegText(dienste, name, L"ImagePath");
+        if (bild.empty()) continue;
+        std::wstring dll = RegText(dienste, (std::wstring(name) + L"\\Parameters").c_str(), L"ServiceDll");
+        VersteckEintrag e;
+        e.wert = dll.empty() ? bild : bild + L"  →  " + dll;
+        e.ziel = DienstPfad(dll.empty() ? bild : dll);
+        r[name] = std::move(e);
+    }
+    RegCloseKey(dienste);
+    return r;
+}
+
+// Kleiner RAII-Helfer für COM-Zeiger und BSTR
+template <typename T> struct Com {
+    T* p = nullptr;
+    ~Com() { if (p) p->Release(); }
+    T* operator->() const { return p; }
+};
+struct Bstr {
+    BSTR b = nullptr;
+    Bstr() = default;
+    explicit Bstr(const wchar_t* s) : b(SysAllocString(s)) {}
+    ~Bstr() { SysFreeString(b); }
+    std::wstring Text() const { return b ? std::wstring(b) : std::wstring(); }
+};
+
+void AufgabenOrdner(ITaskFolder* ordner, VersteckStand& r, int tiefe) {
+    Com<IRegisteredTaskCollection> aufgaben;
+    LONG anzahl = 0;
+    if (SUCCEEDED(ordner->GetTasks(TASK_ENUM_HIDDEN, &aufgaben.p)) && SUCCEEDED(aufgaben->get_Count(&anzahl))) {
+        for (LONG i = 1; i <= anzahl; ++i) {
+            VARIANT index{};
+            index.vt = VT_I4;
+            index.lVal = i;
+            Com<IRegisteredTask> aufgabe;
+            Com<ITaskDefinition> definition;
+            Com<IActionCollection> aktionen;
+            Bstr pfad;
+            LONG n = 0;
+            if (FAILED(aufgaben->get_Item(index, &aufgabe.p)) || FAILED(aufgabe->get_Path(&pfad.b)) ||
+                FAILED(aufgabe->get_Definition(&definition.p)) || FAILED(definition->get_Actions(&aktionen.p)) ||
+                FAILED(aktionen->get_Count(&n)))
+                continue;
+            VersteckEintrag e;
+            for (LONG a = 1; a <= n; ++a) {
+                Com<IAction> aktion;
+                Com<IExecAction> exec;
+                if (FAILED(aktionen->get_Item(a, &aktion.p)) ||
+                    FAILED(aktion->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(&exec.p))))
+                    continue;
+                Bstr programm, argumente;
+                exec->get_Path(&programm.b);
+                exec->get_Arguments(&argumente.b);
+                if (e.ziel.empty()) e.ziel = ProgrammAusBefehl(L"\"" + programm.Text() + L"\"");
+                if (!e.wert.empty()) e.wert += L"  |  ";
+                e.wert += programm.Text() + L" " + argumente.Text();
+            }
+            if (!e.wert.empty()) r[pfad.Text()] = std::move(e);
+        }
+    }
+    if (tiefe > 8) return;
+    Com<ITaskFolderCollection> unter;
+    LONG u = 0;
+    if (FAILED(ordner->GetFolders(0, &unter.p)) || FAILED(unter->get_Count(&u))) return;
+    for (LONG i = 1; i <= u; ++i) {
+        VARIANT index{};
+        index.vt = VT_I4;
+        index.lVal = i;
+        Com<ITaskFolder> kind;
+        if (SUCCEEDED(unter->get_Item(index, &kind.p))) AufgabenOrdner(kind.p, r, tiefe + 1);
+    }
+}
+
+std::optional<VersteckStand> AufgabenLesen() {
+    Com<ITaskService> dienst;
+    if (FAILED(CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_ITaskService,
+                                reinterpret_cast<void**>(&dienst.p))))
+        return std::nullopt;
+    VARIANT leer{};
+    if (FAILED(dienst->Connect(leer, leer, leer, leer))) return std::nullopt;
+    Com<ITaskFolder> wurzel;
+    if (FAILED(dienst->GetFolder(Bstr(L"\\").b, &wurzel.p))) return std::nullopt;
+    VersteckStand r;
+    AufgabenOrdner(wurzel.p, r, 0);
+    return r;
+}
+
+} // namespace
+
+std::wstring ProgrammAusBefehl(const std::wstring& befehl) {
+    std::wstring b = Umgebung(befehl);
+    size_t start = b.find_first_not_of(L" \t");
+    if (start == std::wstring::npos) return {};
+    b = b.substr(start);
+    if (b[0] == L'"') {
+        size_t ende = b.find(L'"', 1);
+        return b.substr(1, ende == std::wstring::npos ? std::wstring::npos : ende - 1);
+    }
+    const std::wstring klein = Klein(b);
+    for (const wchar_t* endung : {L".exe", L".com", L".bat", L".cmd", L".vbs", L".js", L".ps1", L".scr", L".sys", L".dll"}) {
+        size_t p = klein.find(endung);
+        if (p != std::wstring::npos) return b.substr(0, p + wcslen(endung));
+    }
+    return b.substr(0, b.find(L' '));
+}
+
+std::optional<VersteckStand> VersteckLesen(Versteck v) {
+    switch (v) {
+    case Versteck::Aufgaben: return AufgabenLesen();
+    case Versteck::Dienste:  return DiensteLesen();
+    default: {
+        VersteckStand r;
+        RunOnceLesen(r, HKEY_CURRENT_USER, 0, L"HKCU: ");
+        RunOnceLesen(r, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, L"HKLM: ");
+        RunOnceLesen(r, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, L"HKLM 32-Bit: ");
+        return r;
+    }
+    }
+}
+
+} // namespace wd

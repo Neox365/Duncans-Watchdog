@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "Json.h"
 #include "Log.h"
+#include "Verstecke.h"
 #include "WhitelistManager.h"
 
 #include <winsock2.h>
@@ -467,25 +468,6 @@ std::wstring Umgebung(const std::wstring& s) {
     return (n > 0 && n <= std::size(buf)) ? std::wstring(buf) : s;
 }
 
-// Zieht den Programmpfad aus einer Befehlszeile ("C:\x\a.exe" --tray -> C:\x\a.exe)
-std::wstring ExeAusBefehl(const std::wstring& befehl) {
-    std::wstring b = Umgebung(befehl);
-    size_t start = b.find_first_not_of(L" \t");
-    if (start == std::wstring::npos) return {};
-    b = b.substr(start);
-    if (b[0] == L'"') {
-        size_t ende = b.find(L'"', 1);
-        return b.substr(1, ende == std::wstring::npos ? std::wstring::npos : ende - 1);
-    }
-    std::wstring klein = Klein(b);
-    for (const wchar_t* endung : {L".exe", L".com", L".bat", L".cmd", L".vbs", L".js", L".ps1", L".scr"}) {
-        size_t p = klein.find(endung);
-        if (p != std::wstring::npos) return b.substr(0, p + wcslen(endung));
-    }
-    size_t leer = b.find(L' ');
-    return b.substr(0, leer);
-}
-
 // Löst eine Verknüpfung (.lnk) im Autostart-Ordner auf (COM, nur lesend)
 std::wstring VerknuepfungAufloesen(const std::wstring& lnk) {
     std::wstring ziel;
@@ -558,7 +540,7 @@ std::vector<AutostartEintrag> WatchdogEngine::AutostartListe() {
                           KEY_READ | run[i].ansicht, &h) != ERROR_SUCCESS)
             continue;
         for (const auto& [name, befehl] : RunWerteLesen(h))
-            if (!name.empty()) anhaengen(i, name, befehl, ExeAusBefehl(befehl));
+            if (!name.empty()) anhaengen(i, name, befehl, ProgrammAusBefehl(befehl));
         RegCloseKey(h);
     }
     const std::wstring ordner[] = {BekannterOrdner(FOLDERID_Startup), BekannterOrdner(FOLDERID_CommonStartup)};
@@ -642,7 +624,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             if (it != alt.end() && it->second == wert) continue;
             bool geaendert = it != alt.end();
 
-            std::wstring ziel = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ExeAusBefehl(wert);
+            std::wstring ziel = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ProgrammAusBefehl(wert);
             std::wstring zielKlein = Klein(ziel);
             if (!zielKlein.empty() && zielKlein == m_eigenerPfadKlein) continue; // eigener Eintrag
             if (m_whitelist.IstVertraut(ziel)) continue;
@@ -666,7 +648,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             e.schwere = Schwere::Info;
             e.titel = L"Autostart-Eintrag entfernt: " + name;
             e.detail = zusatz + L"Ort: " + ort;
-            e.pfad = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ExeAusBefehl(wert);
+            e.pfad = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ProgrammAusBefehl(wert);
             Melden(std::move(e));
         }
     };
@@ -687,9 +669,63 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
         if (ordner[i].verzeichnis != INVALID_HANDLE_VALUE)
             startVergleich(3 + i, ordner[i].dateien, std::wstring(ordner[i].anzeige) + L" (" + ordner[i].pfad + L")", true);
 
+    // Weitere Verstecke (RunOnce, geplante Aufgaben, Dienste) werden einmal pro Minute verglichen
+    constexpr ULONGLONG kVersteckTakt = 60000;
+    auto versteckePruefen = [&](bool offline) {
+        if (!SensorLaeuft(Sensor::Autostart)) return;
+        const struct { Versteck art; const wchar_t* schluessel; const wchar_t* was; } arten[] = {
+            {Versteck::RunOnce, L"runonce", L"RunOnce-Eintrag"},
+            {Versteck::Aufgaben, L"aufgaben", L"geplante Aufgabe"},
+            {Versteck::Dienste, L"dienste", L"Dienst/Treiber"},
+        };
+        bool speichern = false;
+        for (const auto& art : arten) {
+            if (m_stopEvent && WaitForSingleObject(m_stopEvent, 0) == WAIT_OBJECT_0) return;
+            auto jetzt = VersteckLesen(art.art);
+            if (!jetzt) continue;
+            const json::Wert* alt = stand.Finde(art.schluessel);
+            size_t geaendert = 0;
+            for (const auto& [name, eintrag] : *jetzt) {
+                const json::Wert* vorher = alt ? alt->Finde(name) : nullptr;
+                if (vorher && vorher->AlsText() == eintrag.wert) continue;
+                ++geaendert;
+                if (!alt) continue; // erster Lauf: nur merken
+                if (m_whitelist.IstVertraut(eintrag.ziel) || Klein(eintrag.ziel) == m_eigenerPfadKlein) continue;
+
+                Ereignis e;
+                e.kategorie = Kategorie::Autostart;
+                e.pfad = eintrag.ziel;
+                e.signatur = SignaturPruefen(eintrag.ziel);
+                const bool signiert = e.signatur.IstSigniert();
+                // Signierte Änderungen sind meist Updates; Neues ohne Signatur ist ein Alarm
+                e.schwere = vorher ? (signiert ? Schwere::Info : Schwere::Alarm)
+                                   : (signiert ? Schwere::Warnung : Schwere::Alarm);
+                e.titel = std::wstring(vorher ? L"Geändert: " : L"Neu: ") + art.was + L" " + name;
+                e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert);
+                Melden(std::move(e));
+            }
+            if (!alt || geaendert || alt->Eintraege().size() != jetzt->size()) {
+                json::Wert o = json::Wert::Objekt();
+                for (const auto& [name, eintrag] : *jetzt) o.Setzen(name, json::Wert::Text(eintrag.wert));
+                stand.Setzen(art.schluessel, std::move(o));
+                speichern = true;
+            }
+        }
+        if (speichern && !json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
+    };
+    versteckePruefen(true);
+    ULONGLONG naechstePruefung = GetTickCount64() + kVersteckTakt;
+
     while (!st.stop_requested()) {
-        DWORD r = WaitForMultipleObjects(static_cast<DWORD>(warten.size()), warten.data(), FALSE, INFINITE);
+        const ULONGLONG jetztMs = GetTickCount64();
+        const DWORD warteZeit = naechstePruefung > jetztMs ? static_cast<DWORD>(naechstePruefung - jetztMs) : 0;
+        DWORD r = WaitForMultipleObjects(static_cast<DWORD>(warten.size()), warten.data(), FALSE, warteZeit);
         if (r == WAIT_OBJECT_0 || r == WAIT_FAILED || st.stop_requested()) break;
+        if (r == WAIT_TIMEOUT) {
+            versteckePruefen(false);
+            naechstePruefung = GetTickCount64() + kVersteckTakt;
+            continue;
+        }
         HANDLE ausgeloest = warten[r - WAIT_OBJECT_0];
 
         // Kurz entprellen: Installer schreiben oft mehrere Werte direkt hintereinander

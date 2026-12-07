@@ -139,6 +139,24 @@ std::wstring DialogAuswahl(HWND besitzer, bool ordner) {
     return ergebnis;
 }
 
+// Sammelordner, in denen auch Fremdes landet, dürfen nicht pauschal vertraut werden
+bool OrdnerZuBreit(const std::wstring& ordner) {
+    const std::wstring o = Klein(ordner);
+    if (o.size() <= 3 || Enthaelt(o + L"\\", L"\\temp\\") || Enthaelt(o + L"\\", L"\\downloads\\")) return true;
+    static const std::vector<std::wstring> breit = [] {
+        std::vector<std::wstring> r;
+        for (const wchar_t* v : {L"%ProgramW6432%", L"%ProgramFiles(x86)%", L"%ProgramData%", L"%SystemRoot%", L"%PUBLIC%",
+                                 L"%USERPROFILE%", L"%USERPROFILE%\\Desktop", L"%USERPROFILE%\\Documents", L"%APPDATA%",
+                                 L"%LOCALAPPDATA%", L"%LOCALAPPDATA%\\Programs", L"%SystemDrive%\\Users"}) {
+            wchar_t b[MAX_PATH] = {};
+            ExpandEnvironmentStringsW(v, b, MAX_PATH);
+            r.push_back(Klein(b));
+        }
+        return r;
+    }();
+    return std::find(breit.begin(), breit.end(), o) != breit.end();
+}
+
 std::wstring Zeitstempel(const SYSTEMTIME& t) {
     SYSTEMTIME heute;
     GetLocalTime(&heute);
@@ -384,6 +402,16 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSEWHEEL:
         Scrollen(-static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * S(72));
+        return 0;
+
+    case WM_CHAR:
+        if (m_tab != 0) return 0;
+        if (wp == 27) m_suche.clear();                       // Esc
+        else if (wp == 8) { if (!m_suche.empty()) m_suche.pop_back(); }
+        else if (wp >= 32 && wp != 127 && m_suche.size() < 60) m_suche += static_cast<wchar_t>(wp);
+        else return 0;
+        m_scroll[0] = 0;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
         return 0;
 
     case WM_KEYDOWN:
@@ -763,14 +791,42 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     // --- Liste der Funde --------------------------------------------------------
     float ly = karte.GetBottom() + S(22);
     Text(g, L"Funde", m_schrift.ueberschrift.get(), farbe::Text, RectF(rand, ly, S(200), S(24)));
-    Text(g, L"Neueste zuerst  ·  vollständiges Protokoll in data\\watchdog.log", m_schrift.klein.get(), farbe::TextGedimmt,
-         RectF(rand + S(70), ly + S(1), breite - 2 * rand - S(70), S(24)), false, StringAlignmentFar);
+    const wchar_t* const filterNamen[] = {L"Alle", L"Autostart", L"Prozesse", L"Netzwerk"};
+    float fx = rand + S(70);
+    for (int i = 0; i < 4; ++i)
+        fx = KnopfLinks(g, fx, ly - S(2), filterNamen[i], m_filter == i ? Primaer : Sekundaer, Aktion::FilterSetzen,
+                        static_cast<uint64_t>(i)) + S(6);
+
+    RectF feld(std::max(fx + S(12), breite - rand - S(300)), ly - S(2), 0, S(28));
+    feld.Width = breite - rand - feld.X;
+    RundFuellen(g, feld, S(7), GdiFarbe(farbe::Karte));
+    RundRahmen(g, feld, S(7), GdiFarbe(m_suche.empty() ? farbe::Rahmen : farbe::Akzent), S(1));
+    Text(g, m_suche.empty() ? std::wstring(L"Zum Suchen einfach lostippen …") : m_suche + L"▏", m_schrift.klein.get(),
+         m_suche.empty() ? farbe::TextGedimmt : farbe::Text, RectF(feld.X + S(10), feld.Y, feld.Width - S(44), feld.Height));
+    if (!m_suche.empty()) {
+        RectF x(feld.GetRight() - S(28), feld.Y, S(28), feld.Height);
+        Text(g, L"✕", m_schrift.klein.get(), farbe::TextGedimmt, x, false, StringAlignmentCenter);
+        BereichMerken(x, Aktion::SucheLeeren);
+    }
+
+    std::vector<const Ereignis*> sichtbar;
+    const std::wstring such = Klein(m_suche);
+    for (const auto& e : m_ereignisse) {
+        if (m_filter != 0 && static_cast<int>(e.kategorie) != m_filter) continue;
+        if (!such.empty() && !Enthaelt(Klein(e.titel + L" " + e.pfad + L" " + e.detail), such)) continue;
+        sichtbar.push_back(&e);
+    }
 
     m_listenRect = RectF(rand, ly + S(36), breite - 2 * rand, std::max(S(40), hoehe - (ly + S(36)) - S(18)));
 
     const float kh = S(122), abstand = S(10);
-    m_inhaltHoehe = static_cast<float>(m_ereignisse.size()) * (kh + abstand);
+    m_inhaltHoehe = static_cast<float>(sichtbar.size()) * (kh + abstand);
 
+    if (sichtbar.empty() && !m_ereignisse.empty()) {
+        Text(g, L"Keine Funde passen zu Filter und Suche.", m_schrift.fett.get(), farbe::TextGedimmt,
+             RectF(m_listenRect.X, m_listenRect.Y + S(24), m_listenRect.Width, S(22)), false, StringAlignmentCenter);
+        return;
+    }
     if (m_ereignisse.empty()) {
         RectF leer(m_listenRect.X, m_listenRect.Y, m_listenRect.Width, S(140));
         RundFuellen(g, leer, S(12), GdiFarbe(farbe::Karte, 120));
@@ -788,10 +844,10 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     g.SetClip(m_listenRect);
     m_listeGeclippt = true;
     size_t erster = static_cast<size_t>(m_scroll[0] / (kh + abstand));
-    for (size_t i = erster; i < m_ereignisse.size(); ++i) {
+    for (size_t i = erster; i < sichtbar.size(); ++i) {
         float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[0];
         if (y > m_listenRect.GetBottom()) break;
-        EreignisKarteZeichnen(g, m_ereignisse[i], RectF(m_listenRect.X, y, m_listenRect.Width - S(16), kh));
+        EreignisKarteZeichnen(g, *sichtbar[i], RectF(m_listenRect.X, y, m_listenRect.Width - S(16), kh));
     }
     g.ResetClip();
     m_listeGeclippt = false;
@@ -815,6 +871,9 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
     if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
+    if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, e.id, 0,
+                           OrdnerVon(e.pfad)) - S(8);
     if (e.autostartOrt >= 0) {
         const bool aktiv = WatchdogEngine::AutostartIstAktiv(e.autostartOrt, e.autostartName);
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), aktiv ? L"Deaktivieren" : L"Wieder aktivieren",
@@ -925,6 +984,9 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Beenden", Gefahr, Aktion::ProzessBeenden, 0, p.pid, p.pfad) - S(8);
         if (!p.vertraut && !p.pfad.empty())
             knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen", Erfolg, Aktion::Vertrauen, 0, 0, p.pfad) - S(8);
+        if (!p.vertraut && !p.pfad.empty() && !OrdnerZuBreit(OrdnerVon(p.pfad)))
+            knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, 0, 0,
+                               OrdnerVon(p.pfad)) - S(8);
         if (!p.pfad.empty())
             knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, 0, 0, p.pfad) - S(8);
 
@@ -1225,6 +1287,17 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::OrdnerVertrauen:
+        OrdnerVertrauen(b.text);
+        break;
+    case Aktion::FilterSetzen:
+        m_filter = static_cast<int>(b.id);
+        m_scroll[0] = 0;
+        break;
+    case Aktion::SucheLeeren:
+        m_suche.clear();
+        m_scroll[0] = 0;
+        break;
     case Aktion::ProzessBeenden:
         ProzessBeendenFragen(b.pid, b.text);
         break;
@@ -1285,6 +1358,15 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
     ZustandAktualisieren();
     VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::OrdnerVertrauen(const std::wstring& ordner) {
+    const std::wstring o = ordner; // Kopie: während der Rückfrage kann sich die Liste ändern
+    std::wstring frage = L"Soll allen Programmen in diesem Ordner (samt Unterordnern) vertraut werden?\n\n" + o +
+                         L"\n\nDu kannst das unter „Sensoren & Whitelist“ wieder entfernen.";
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Ordner vertrauen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    m_whitelist.OrdnerHinzufuegen(o);
+    VertrauenHinzufuegen({});
 }
 
 void MainWindow::ProzessBeendenFragen(DWORD pid, const std::wstring& pfad) {

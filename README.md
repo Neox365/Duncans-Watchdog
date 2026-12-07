@@ -10,6 +10,7 @@ Der Wachhund läuft lautlos im System-Tray und schlägt an, wenn sich in seinem 
 | Sensor | Technik | Meldet |
 |---|---|---|
 | **Revier- & Autostart-Wächter** | `RegNotifyChangeKeyValue` auf `HKCU\…\Run`, `HKLM\…\Run` (64 + 32 Bit), `ReadDirectoryChangesW` auf die Autostart-Ordner | Neue oder geänderte Autostart-Einträge sofort als **Alarm** (mit Name, Befehl, Zielpfad, Signatur) |
+| ↳ weitere Verstecke | `RunOnce`, Aufgabenplanung, Dienste/Treiber, Vergleich einmal pro Minute | Neues und Geändertes (unsigniert = **Alarm**) |
 | **Prozess- & Signatur-Spürhund** | `CreateToolhelp32Snapshot` im 500-ms-Takt mit PID-Diffing, `WinVerifyTrust` (eingebettete und Katalog-Signaturen) | Unsignierte Programme (**Warnung**), Starts aus `\Temp\`, `\Downloads\`, `\AppData\Roaming\` (**Alarm**, wenn unsigniert) |
 | **Netzwerk-Wächter** | `GetExtendedTcpTable` (IPv4 + IPv6) | Alle Programme mit ausgehenden Internetverbindungen; unsignierte werden hervorgehoben |
 
@@ -32,7 +33,7 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 
 - **X** schließt das Fenster in den System-Tray. Rechtsklick auf das Hunde-Symbol: *Wachhund öffnen*, *Überwachung pausieren/fortsetzen*, *Beenden*.
 - Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar).
-- **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
+- **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
 - **Autostart:** alle vorhandenen Autostart-Einträge mit Signatur, deaktivieren und wieder aktivieren.
 - **Sensoren & Whitelist:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
@@ -61,7 +62,7 @@ Voraussetzung: Visual Studio 2022 oder 2026 mit „Desktopentwicklung mit C++“
 Ergebnis: `bin\Release\DuncansWatchdog.exe` (statisch gelinkt, keine Laufzeit-DLLs nötig).
 Alternativ den Ordner direkt in Visual Studio öffnen (*Datei → Öffnen → Ordner*) – das CMake-Projekt wird automatisch erkannt.
 
-Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`.
+Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`.
 
 ## Projektstruktur
 

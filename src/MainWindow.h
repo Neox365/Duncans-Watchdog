@@ -34,6 +34,7 @@ private:
     enum class Aktion {
         Keine, Tab, PauseUmschalten, Leeren,
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
+        OrdnerVertrauen, FilterSetzen, SucheLeeren,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -88,6 +89,7 @@ private:
     HundZustand ZustandBerechnen() const;
     void PauseSetzen(bool pausiert);
     void VertrauenHinzufuegen(const std::wstring& pfad);
+    void OrdnerVertrauen(const std::wstring& ordner);
     void ProzessBeendenFragen(DWORD pid, const std::wstring& pfad);
     void Zeigen(int tab = -1);
     void Beenden();
@@ -131,6 +133,8 @@ private:
 
     std::deque<Ereignis> m_ereignisse;      // neueste zuerst
     size_t m_ereignisseGesamt = 0;
+    int m_filter = 0;       // 0 alle, sonst static_cast<int>(Kategorie)
+    std::wstring m_suche;   // Suchtext im Alarm-Log
     std::vector<NetzProzess> m_netz;
     SYSTEMTIME m_netzZeit{};
     std::vector<AutostartEintrag> m_autostart;
