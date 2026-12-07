@@ -62,7 +62,7 @@ Voraussetzung: Visual Studio 2022 oder 2026 mit „Desktopentwicklung mit C++“
 Ergebnis: `bin\Release\DuncansWatchdog.exe` (statisch gelinkt, keine Laufzeit-DLLs nötig).
 Alternativ den Ordner direkt in Visual Studio öffnen (*Datei → Öffnen → Ordner*) – das CMake-Projekt wird automatisch erkannt.
 
-Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`.
+Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`, `bcrypt`.
 
 ## Projektstruktur
 

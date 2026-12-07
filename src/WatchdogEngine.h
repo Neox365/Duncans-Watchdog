@@ -48,6 +48,7 @@ struct Ereignis {
     DWORD pid = 0;        // Laufender Prozess (0 = keiner)
     SignaturInfo signatur;
     bool vertraut = false; // vom Nutzer nachträglich als vertrauenswürdig markiert
+    std::wstring eltern;   // Programm, das den Prozess gestartet hat
     int autostartOrt = -1;      // 0 HKCU, 1 HKLM, 2 HKLM 32-Bit, 3 Benutzer-Ordner, 4 gemeinsamer Ordner
     std::wstring autostartName; // Name des Registry-Werts bzw. der Datei
 };
@@ -132,7 +133,8 @@ private:
     void ProzessSchleife(std::stop_token st);
     void NetzwerkSchleife(std::stop_token st);
 
-    void ProzessPruefen(DWORD pid, const std::wstring& exeName);
+    void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
+    bool VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k);
     void NetzwerkScannen(bool melden);
 
     void Melden(Ereignis e);

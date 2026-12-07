@@ -823,7 +823,10 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
 // 2) Prozess- & Signatur-Spürhund
 // ===========================================================================
 void WatchdogEngine::ProzessSchleife(std::stop_token st) {
-    std::unordered_map<DWORD, std::wstring> vorher; // PID -> exe-Name
+    std::unordered_map<DWORD, std::pair<std::wstring, DWORD>> vorher; // PID -> exe-Name, Eltern-PID
+    // Vertraute Programme, die sich seit dem letzten Mal verändert haben
+    if (SensorLaeuft(Sensor::Prozess))
+        for (const auto& p : m_whitelist.Programme()) VeraenderungMelden(p, 0, Kategorie::Prozess);
     bool basisGueltig = false;
 
     while (!st.stop_requested()) {
@@ -831,12 +834,12 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
 
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap == INVALID_HANDLE_VALUE) continue;
-        std::unordered_map<DWORD, std::wstring> jetzt;
+        std::unordered_map<DWORD, std::pair<std::wstring, DWORD>> jetzt;
         jetzt.reserve(vorher.size() + 16);
         PROCESSENTRY32W pe{};
         pe.dwSize = sizeof(pe);
         for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-            jetzt.emplace(pe.th32ProcessID, pe.szExeFile);
+            jetzt.emplace(pe.th32ProcessID, std::make_pair(std::wstring(pe.szExeFile), pe.th32ParentProcessID));
         CloseHandle(snap);
 
         {
@@ -852,7 +855,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         if (basisGueltig) {
             for (const auto& [pid, name] : jetzt) {
                 if (vorher.count(pid)) continue;
-                ProzessPruefen(pid, name);
+                ProzessPruefen(pid, name.first, name.second);
                 if (st.stop_requested()) break;
             }
         }
@@ -861,13 +864,30 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
     }
 }
 
-void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName) {
+bool WatchdogEngine::VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k) {
+    if (!m_whitelist.IstVeraendert(pfad)) return false;
+    if (ErstmalsGemeldet(L"neu|" + Klein(pfad), pfad, false)) {
+        Ereignis e;
+        e.kategorie = k;
+        e.schwere = Schwere::Alarm;
+        e.titel = L"Vertrautes Programm wurde verändert: " + DateiName(pfad);
+        e.detail = L"Der Inhalt passt nicht mehr zur gespeicherten Prüfsumme. Nur erneut vertrauen, wenn du es selbst aktualisiert hast.";
+        e.pfad = pfad;
+        e.pid = pid;
+        e.signatur = SignaturPruefen(pfad);
+        Melden(std::move(e));
+    }
+    return true;
+}
+
+void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid) {
     if (pid == 0 || pid == 4 || pid == m_eigenePid) return;
     std::wstring pfad = ProzessPfad(pid);
     if (pfad.empty()) return; // bereits beendet oder geschützt
     std::wstring klein = Klein(pfad);
     if (klein == m_eigenerPfadKlein || IstSystemPfad(klein)) return;
     if (m_whitelist.IstVertraut(pfad)) return;
+    if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return;
 
     bool kritisch = Enthaelt(klein, L"\\temp\\") || Enthaelt(klein, L"\\downloads\\") ||
                     Enthaelt(klein, L"\\appdata\\roaming\\");
@@ -883,6 +903,7 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName) {
     e.kategorie = Kategorie::Prozess;
     e.pfad = pfad;
     e.pid = pid;
+    e.eltern = ProzessPfad(elternPid);
     e.signatur = sig;
     if (kritisch && !signiert) {
         e.schwere = Schwere::Alarm;
@@ -1025,6 +1046,11 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
         g.vertraut = !g.pfad.empty() && (IstSystemPfad(klein) || m_whitelist.IstVertraut(g.pfad) || klein == m_eigenerPfadKlein);
         std::sort(g.verbindungen.begin(), g.verbindungen.end(),
                   [](const NetzVerbindung& a, const NetzVerbindung& b) { return a.zielIp < b.zielIp; });
+
+        if (melden && !g.pfad.empty() && VeraenderungMelden(g.pfad, pid, Kategorie::Netzwerk)) {
+            liste.push_back(std::move(g));
+            continue;
+        }
 
         // Unsignierte, nicht vertrauenswürdige Programme mit Internetverbindung melden (einmal pro .exe)
         if (melden && !g.vertraut && !g.pfad.empty() && g.signatur.status != SignaturStatus::Signiert &&

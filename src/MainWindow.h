@@ -11,6 +11,7 @@
 #include <gdiplus.h>
 
 #include <deque>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -65,6 +67,8 @@ private:
     void AutostartZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void EinstellungenZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
+    void DetailsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void DetailsOeffnen(uint64_t ereignisId);
     void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
 
     // Bausteine
@@ -139,6 +143,8 @@ private:
     std::wstring m_suche;   // Suchtext im Alarm-Log
     std::vector<std::pair<std::wstring, bool>> m_lernen; // Lernmodus: Pfad, angehakt (leer = aus)
     size_t m_lernSeite = 0;
+    struct Details { Ereignis e; std::wstring sha, groesse, erstellt, geaendert; };
+    std::optional<Details> m_details;
     std::vector<NetzProzess> m_netz;
     SYSTEMTIME m_netzZeit{};
     std::vector<AutostartEintrag> m_autostart;

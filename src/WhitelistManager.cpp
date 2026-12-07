@@ -1,6 +1,8 @@
 // WhitelistManager.cpp – JSON-Speicherung der Rudel-Whitelist und der Einstellungen
 #include "WhitelistManager.h"
 #include "Common.h"
+#include "Hash.h"
+#include "WatchdogEngine.h"
 #include "Json.h"
 #include "Log.h"
 
@@ -34,6 +36,13 @@ void ListeLesen(const json::Wert& wurzel, const wchar_t* schluessel, std::vector
 WhitelistManager::WhitelistManager() {
     m_whitelistPfad = DatenOrdner() + L"\\whitelist.json";
     m_settingsPfad  = DatenOrdner() + L"\\settings.json";
+    m_siegelPfad    = DatenOrdner() + L"\\pruefsummen.json";
+    if (auto w = json::DateiLesen(m_siegelPfad); w && w->IstObjekt())
+        for (const auto& [pfad, o] : w->Eintraege()) {
+            const json::Wert* s = o.Finde(L"sha256");
+            const json::Wert* h = o.Finde(L"herausgeber");
+            if (s) m_siegel[pfad] = {s->AlsText(), h ? h->AlsText() : std::wstring()};
+        }
 }
 
 std::wstring WhitelistManager::OrdnerNormalisieren(const std::wstring& ordner) {
@@ -85,16 +94,70 @@ void WhitelistManager::Laden() {
 
 bool WhitelistManager::IstVertraut(const std::wstring& exePfad) const {
     if (exePfad.empty()) return false;
-    std::wstring p = Klein(exePfad);
-    std::shared_lock lock(m_mutex);
-    for (const auto& prog : m_programmeNorm)
-        if (p == prog) return true;
-    for (const auto& o : m_ordnerNorm) {
-        if (o.empty()) continue;
-        if (BeginntMit(p, o) && (p.size() == o.size() || p[o.size()] == L'\\' || o.back() == L'\\'))
-            return true;
+    const std::wstring p = Klein(exePfad);
+    bool einzeln = false;
+    {
+        std::shared_lock lock(m_mutex);
+        for (const auto& o : m_ordnerNorm) {
+            if (o.empty()) continue;
+            if (BeginntMit(p, o) && (p.size() == o.size() || p[o.size()] == L'\\' || o.back() == L'\\'))
+                return true;
+        }
+        einzeln = std::find(m_programmeNorm.begin(), m_programmeNorm.end(), p) != m_programmeNorm.end();
     }
-    return false;
+    return einzeln && Unveraendert(exePfad, p);
+}
+
+bool WhitelistManager::IstVeraendert(const std::wstring& exePfad) const {
+    const std::wstring p = Klein(exePfad);
+    {
+        std::shared_lock lock(m_mutex);
+        if (std::find(m_programmeNorm.begin(), m_programmeNorm.end(), p) == m_programmeNorm.end()) return false;
+    }
+    return !IstVertraut(exePfad); // über einen vertrauten Ordner gedeckt = nicht "verändert"
+}
+
+bool WhitelistManager::Unveraendert(const std::wstring& pfad, const std::wstring& norm) const {
+    // Änderungszeit des Dateisystems (ChangeTime) lässt sich schwerer fälschen als das Dateidatum
+    HANDLE h = CreateFileW(pfad.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return true; // Datei fehlt: es kann nichts ausgeführt werden
+    FILE_BASIC_INFO info{};
+    LARGE_INTEGER groesse{};
+    GetFileInformationByHandleEx(h, FileBasicInfo, &info, sizeof(info));
+    GetFileSizeEx(h, &groesse);
+    CloseHandle(h);
+    const std::wstring stand = std::to_wstring(info.ChangeTime.QuadPart) + L"-" + std::to_wstring(groesse.QuadPart);
+
+    std::lock_guard lock(m_siegelMutex);
+    if (auto it = m_pruefCache.find(norm); it != m_pruefCache.end() && it->second.first == stand) return it->second.second;
+    const std::wstring sha = Sha256(pfad);
+    if (sha.empty()) return false;
+    bool ok = true;
+    auto it = m_siegel.find(norm);
+    if (it == m_siegel.end() || it->second.sha != sha) {
+        const SignaturInfo sig = WatchdogEngine::SignaturPruefen(pfad);
+        // Erstes Siegel, oder ein Update desselben Herausgebers: neu versiegeln
+        if (it == m_siegel.end() || (sig.IstSigniert() && !it->second.herausgeber.empty() && sig.herausgeber == it->second.herausgeber)) {
+            m_siegel[norm] = {sha, sig.IstSigniert() ? sig.herausgeber : std::wstring()};
+            SiegelSpeichern();
+        } else {
+            ok = false;
+        }
+    }
+    m_pruefCache[norm] = {stand, ok};
+    return ok;
+}
+
+void WhitelistManager::SiegelSpeichern() const {
+    json::Wert w = json::Wert::Objekt();
+    for (const auto& [pfad, s] : m_siegel) {
+        json::Wert o = json::Wert::Objekt();
+        o.Setzen(L"sha256", json::Wert::Text(s.sha));
+        o.Setzen(L"herausgeber", json::Wert::Text(s.herausgeber));
+        w.Setzen(pfad, std::move(o));
+    }
+    if (!json::DateiSchreiben(m_siegelPfad, w)) log::Fehler(L"pruefsummen.json konnte nicht gespeichert werden.");
 }
 
 bool WhitelistManager::OrdnerHinzufuegen(const std::wstring& ordner) {
@@ -111,8 +174,14 @@ bool WhitelistManager::OrdnerHinzufuegen(const std::wstring& ordner) {
 
 bool WhitelistManager::ProgrammHinzufuegen(const std::wstring& exePfad) {
     if (exePfad.empty()) return false;
-    std::unique_lock lock(m_mutex);
     std::wstring n = Klein(exePfad);
+    {   // Erneutes Vertrauen versiegelt den jetzigen Inhalt
+        std::lock_guard siegel(m_siegelMutex);
+        m_siegel.erase(n);
+        m_pruefCache.erase(n);
+    }
+    Unveraendert(exePfad, n);
+    std::unique_lock lock(m_mutex);
     if (std::find(m_programmeNorm.begin(), m_programmeNorm.end(), n) != m_programmeNorm.end()) return false;
     m_programme.push_back(exePfad);
     m_programmeNorm.push_back(n);

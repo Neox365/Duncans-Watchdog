@@ -4,6 +4,8 @@
 //   data/settings.json   – Sensor-Schalter und Programm-Optionen
 #pragma once
 
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <shared_mutex>
@@ -29,6 +31,8 @@ public:
 
     // Thread-sicher: Ist diese .exe (vollständiger Pfad) vertrauenswürdig?
     bool IstVertraut(const std::wstring& exePfad) const;
+    // Einzeln vertrautes Programm, dessen Inhalt sich seitdem verändert hat?
+    bool IstVeraendert(const std::wstring& exePfad) const;
 
     // Änderungen werden sofort gespeichert. Rückgabe false = bereits vorhanden / ungültig.
     bool OrdnerHinzufuegen(const std::wstring& ordner);
@@ -58,6 +62,15 @@ private:
     std::vector<std::wstring> m_ordner, m_ordnerNorm;
     std::vector<std::wstring> m_programme, m_programmeNorm;
     Einstellungen m_einstellungen;
+
+    // Prüfsummen der einzeln vertrauten Programme (Schlüssel: Pfad klein)
+    struct Siegel { std::wstring sha, herausgeber; };
+    bool Unveraendert(const std::wstring& pfad, const std::wstring& norm) const;
+    mutable std::mutex m_siegelMutex;
+    mutable std::map<std::wstring, Siegel> m_siegel;
+    mutable std::map<std::wstring, std::pair<std::wstring, bool>> m_pruefCache; // Dateistand -> Ergebnis
+    void SiegelSpeichern() const; // Aufrufer hält m_siegelMutex
+    std::wstring m_siegelPfad;
 };
 
 } // namespace wd

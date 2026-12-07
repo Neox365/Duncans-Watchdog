@@ -2,6 +2,7 @@
 // Sensoren & Whitelist, System-Tray und Benachrichtigungen.
 #include "MainWindow.h"
 #include "Common.h"
+#include "Hash.h"
 #include "Json.h"
 #include "Log.h"
 #include "WhitelistManager.h"
@@ -413,7 +414,12 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_CHAR:
-        if (m_tab != 0) return 0;
+        if (wp == 27 && m_details) {
+            m_details.reset();
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return 0;
+        }
+        if (m_tab != 0 || m_details || !m_lernen.empty()) return 0;
         if (wp == 27) m_suche.clear();                       // Esc
         else if (wp == 8) { if (!m_suche.empty()) m_suche.pop_back(); }
         else if (wp >= 32 && wp != 127 && m_suche.size() < 60) m_suche += static_cast<wchar_t>(wp);
@@ -654,6 +660,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         default: EinstellungenZeichnen(g, fw, fh); break;
         }
         ScrollleisteZeichnen(g);
+        if (m_details) DetailsZeichnen(g, fw, fh);
         if (!m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
     }
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
@@ -874,6 +881,11 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
     const float rechts = karte.GetRight() - S(16);
     const float zeile1 = karte.Y + S(14);
 
+    // Klick auf die Karte öffnet die Details (Knöpfe liegen darüber und haben Vorrang)
+    BereichMerken(karte, Aktion::DetailsZeigen, e.id);
+    Text(g, L"Details ▸", m_schrift.klein.get(), Hover(karte) ? farbe::Akzent : farbe::TextGedimmt,
+         RectF(rechts - S(80), karte.Y + S(46), S(80), S(22)), false, StringAlignmentFar);
+
     // Aktions-Knöpfe (rechts oben)
     float knopfLinks = rechts;
     if (e.pid && e.kategorie != Kategorie::Autostart && m_engine.ProzessLaeuft(e.pid))
@@ -912,7 +924,7 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
 
     // Titel, Pfad, Details
     const float tb = rechts - x0;
-    Text(g, e.titel, m_schrift.fett.get(), farbe::Text, RectF(x0, karte.Y + S(46), tb, S(22)));
+    Text(g, e.titel, m_schrift.fett.get(), farbe::Text, RectF(x0, karte.Y + S(46), tb - S(90), S(22)));
     float y = karte.Y + S(72);
     if (!e.pfad.empty()) {
         Text(g, e.pfad, m_schrift.klein.get(), Mischen(farbe::Text, farbe::TextGedimmt, 0.45f), RectF(x0, y, tb, S(18)), true);
@@ -1265,6 +1277,69 @@ void MainWindow::HundAnimieren() {
     ReleaseDC(m_hwnd, fenster);
 }
 
+void MainWindow::DetailsOeffnen(uint64_t ereignisId) {
+    auto it = std::find_if(m_ereignisse.begin(), m_ereignisse.end(), [&](const Ereignis& e) { return e.id == ereignisId; });
+    if (it == m_ereignisse.end()) return;
+    Details d;
+    d.e = *it;
+    WIN32_FILE_ATTRIBUTE_DATA f{};
+    if (!d.e.pfad.empty() && GetFileAttributesExW(d.e.pfad.c_str(), GetFileExInfoStandard, &f)) {
+        auto zeit = [](const FILETIME& ft) {
+            FILETIME lokal;
+            SYSTEMTIME st;
+            FileTimeToLocalFileTime(&ft, &lokal);
+            FileTimeToSystemTime(&lokal, &st);
+            return ZeitText(st, true);
+        };
+        const ULONGLONG n = (static_cast<ULONGLONG>(f.nFileSizeHigh) << 32) | f.nFileSizeLow;
+        d.groesse = std::to_wstring((n + 1023) / 1024) + L" KB";
+        d.erstellt = zeit(f.ftCreationTime);
+        d.geaendert = zeit(f.ftLastWriteTime);
+        d.sha = Sha256(d.e.pfad);
+        d.e.signatur = WatchdogEngine::SignaturPruefen(d.e.pfad);
+    }
+    m_details = std::move(d);
+}
+
+void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
+    m_bereiche.clear();
+    m_daumen = RectF();
+    SetRectEmpty(&m_hundRect);
+    SolidBrush dunkel(GdiFarbe(0x000000, 170));
+    g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
+
+    const Details& d = *m_details;
+    const std::wstring unbekannt = L"–";
+    std::wstring signatur = SignaturText(d.e.signatur);
+    if (!d.e.signatur.herausgeber.empty()) signatur += L" von " + d.e.signatur.herausgeber;
+    const std::pair<const wchar_t*, std::wstring> zeilen[] = {
+        {L"Datei", d.e.pfad},
+        {L"Signatur", signatur},
+        {L"Größe", d.groesse},
+        {L"Erstellt", d.erstellt},
+        {L"Geändert", d.geaendert},
+        {L"Gestartet von", d.e.eltern},
+        {L"SHA-256", d.sha},
+        {L"Gefunden", ZeitText(d.e.zeit, true)},
+    };
+    const float b = std::min(S(860), breite - S(60)), h = S(160) + S(30) * static_cast<float>(std::size(zeilen));
+    RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
+    RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+    RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
+    const float x = karte.X + S(24);
+    Text(g, d.e.titel, m_schrift.ueberschrift.get(), farbe::Text, RectF(x, karte.Y + S(18), b - S(48), S(26)));
+    Text(g, d.e.detail, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, karte.Y + S(46), b - S(48), S(20)));
+    float y = karte.Y + S(78);
+    for (const auto& [name, wert] : zeilen) {
+        Text(g, name, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, y, S(110), S(26)));
+        Text(g, wert.empty() ? unbekannt : wert, m_schrift.klein.get(), farbe::Text, RectF(x + S(120), y, b - S(168), S(26)), true);
+        y += S(30);
+    }
+    const float ky = karte.GetBottom() - S(48);
+    float l = Knopf(g, karte.GetRight() - S(20), ky, L"Schließen", Primaer, Aktion::DetailsSchliessen) - S(8);
+    if (!d.sha.empty()) Knopf(g, l, ky, L"SHA-256 kopieren", Sekundaer, Aktion::ShaKopieren, 0, 0, d.sha);
+}
+
 void MainWindow::LernmodusZeichnen(Graphics& g, float breite, float hoehe) {
     m_bereiche.clear(); // alles darunter ist gesperrt
     m_daumen = RectF();
@@ -1338,6 +1413,24 @@ void MainWindow::Klicken(const Klickbereich& b) {
         break;
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
+        break;
+    case Aktion::DetailsZeigen:
+        DetailsOeffnen(b.id);
+        break;
+    case Aktion::DetailsSchliessen:
+        m_details.reset();
+        break;
+    case Aktion::ShaKopieren:
+        if (OpenClipboard(m_hwnd)) {
+            EmptyClipboard();
+            const size_t bytes = (b.text.size() + 1) * sizeof(wchar_t);
+            if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+                memcpy(GlobalLock(mem), b.text.c_str(), bytes);
+                GlobalUnlock(mem);
+                if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+            }
+            CloseClipboard();
+        }
         break;
     case Aktion::LernHaken:
         if (b.id < m_lernen.size()) m_lernen[b.id].second = !m_lernen[b.id].second;
@@ -1544,6 +1637,7 @@ void MainWindow::VerlaufLaden() {
         e.signatur.herausgeber = text(L"herausgeber");
         e.autostartOrt = zahl(L"autostartOrt", 0, 4, -1);
         e.autostartName = text(L"autostartName");
+        e.eltern = text(L"eltern");
         e.vertraut = !e.pfad.empty() && m_whitelist.IstVertraut(e.pfad);
         m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
     }
@@ -1560,6 +1654,7 @@ void MainWindow::VerlaufSpeichern() const {
         o.Setzen(L"titel", json::Wert::Text(e.titel));
         o.Setzen(L"detail", json::Wert::Text(e.detail));
         o.Setzen(L"pfad", json::Wert::Text(e.pfad));
+        o.Setzen(L"eltern", json::Wert::Text(e.eltern));
         o.Setzen(L"signatur", json::Wert::Zahl(static_cast<int>(e.signatur.status)));
         o.Setzen(L"herausgeber", json::Wert::Text(e.signatur.herausgeber));
         o.Setzen(L"autostartOrt", json::Wert::Zahl(e.autostartOrt));
