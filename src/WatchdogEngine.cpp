@@ -280,6 +280,8 @@ WatchdogEngine::WatchdogEngine(WhitelistManager& whitelist) : m_whitelist(whitel
     wchar_t pf[MAX_PATH] = {};
     if (ExpandEnvironmentStringsW(L"%ProgramW6432%", pf, MAX_PATH) && pf[0] != L'%')
         m_windowsAppsKlein = Klein(pf) + L"\\windowsapps\\";
+    if (auto g = json::DateiLesen(DatenOrdner() + L"\\gesehen.json"); g && g->IstObjekt())
+        for (const auto& [k, v] : g->Eintraege()) m_gesehen[k] = v.AlsText();
 }
 
 WatchdogEngine::~WatchdogEngine() {
@@ -351,14 +353,61 @@ std::vector<Ereignis> WatchdogEngine::NeueEreignisseHolen() {
     return r;
 }
 
-bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel) {
+namespace {
+// Größe und Änderungszeit: ändert sich die Datei, wird neu gemeldet
+std::wstring DateiStand(const std::wstring& pfad) {
+    WIN32_FILE_ATTRIBUTE_DATA f{};
+    if (!GetFileAttributesExW(pfad.c_str(), GetFileExInfoStandard, &f)) return {};
+    return std::to_wstring(f.nFileSizeLow) + L"-" + std::to_wstring(f.ftLastWriteTime.dwHighDateTime) + L"-" +
+           std::to_wstring(f.ftLastWriteTime.dwLowDateTime);
+}
+} // namespace
+
+bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel, const std::wstring& pfad, bool merken) {
     std::lock_guard lock(m_gemeldetMutex);
-    return m_gemeldet.insert(schluessel).second;
+    if (!m_gemeldet.insert(schluessel).second) return false;
+    if (!merken) return true;
+    const std::wstring stand = DateiStand(pfad);
+    auto it = m_gesehen.find(schluessel);
+    if (it != m_gesehen.end() && it->second == stand) return false;
+    m_gesehen[schluessel] = stand;
+    GesehenSpeichern();
+    return true;
+}
+
+void WatchdogEngine::GesehenSpeichern() const {
+    json::Wert o = json::Wert::Objekt();
+    for (const auto& [k, v] : m_gesehen) o.Setzen(k, json::Wert::Text(v));
+    json::DateiSchreiben(DatenOrdner() + L"\\gesehen.json", o);
+}
+
+std::vector<std::wstring> WatchdogEngine::UnbekannteProgramme() const {
+    std::set<std::wstring> kandidaten;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) kandidaten.insert(ProzessPfad(pe.th32ProcessID));
+        CloseHandle(snap);
+    }
+    for (const auto& a : AutostartListe())
+        if (a.aktiv) kandidaten.insert(a.ziel);
+
+    std::vector<std::wstring> r;
+    for (const auto& p : kandidaten) {
+        const std::wstring klein = Klein(p);
+        if (p.empty() || klein == m_eigenerPfadKlein || IstSystemPfad(klein) || m_whitelist.IstVertraut(p)) continue;
+        const SignaturStatus s = SignaturPruefen(p).status;
+        if (s == SignaturStatus::Unsigniert || s == SignaturStatus::Ungueltig) r.push_back(p);
+    }
+    return r;
 }
 
 void WatchdogEngine::GemeldeteZuruecksetzen() {
     std::lock_guard lock(m_gemeldetMutex);
     m_gemeldet.clear();
+    m_gesehen.clear();
+    GesehenSpeichern();
 }
 
 bool WatchdogEngine::IstSystemPfad(const std::wstring& pfadKlein) const {
@@ -827,7 +876,8 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName) {
     if (!kritisch && signiert) return; // signiert und aus normalem Ort: kein Grund zu knurren
 
     // Jede .exe nur einmal pro Sitzung melden (verhindert Spam bei Build-Tools u. Ä.)
-    if (!ErstmalsGemeldet(L"proz|" + klein)) return;
+    // Warnungen nur einmal überhaupt, Alarme einmal pro Sitzung
+    if (!ErstmalsGemeldet(L"proz|" + klein, pfad, !(kritisch && !signiert))) return;
 
     Ereignis e;
     e.kategorie = Kategorie::Prozess;
@@ -978,7 +1028,7 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
 
         // Unsignierte, nicht vertrauenswürdige Programme mit Internetverbindung melden (einmal pro .exe)
         if (melden && !g.vertraut && !g.pfad.empty() && g.signatur.status != SignaturStatus::Signiert &&
-            g.signatur.status != SignaturStatus::Unbekannt && ErstmalsGemeldet(L"netz|" + klein)) {
+            g.signatur.status != SignaturStatus::Unbekannt && ErstmalsGemeldet(L"netz|" + klein, g.pfad, true)) {
             Ereignis e;
             e.kategorie = Kategorie::Netzwerk;
             e.schwere = Schwere::Warnung;

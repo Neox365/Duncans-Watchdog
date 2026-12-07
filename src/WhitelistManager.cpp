@@ -75,6 +75,7 @@ void WhitelistManager::Laden() {
         e.netzwerkWaechter   = b(L"netzwerkWaechter", true);
         e.pausiert           = b(L"pausiert", false);
         e.benachrichtigungen = b(L"benachrichtigungen", true);
+        e.einrichtungErledigt = b(L"einrichtungErledigt", false);
     }
     // "Mit Windows starten" spiegelt immer den echten Registry-Zustand wider
     e.mitWindowsStarten = MitWindowsStartenAktiv();
@@ -186,6 +187,7 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"pausiert", json::Wert::Bool(m_einstellungen.pausiert));
     s.Setzen(L"mitWindowsStarten", json::Wert::Bool(m_einstellungen.mitWindowsStarten));
     s.Setzen(L"benachrichtigungen", json::Wert::Bool(m_einstellungen.benachrichtigungen));
+    s.Setzen(L"einrichtungErledigt", json::Wert::Bool(m_einstellungen.einrichtungErledigt));
     if (!json::DateiSchreiben(m_settingsPfad, s))
         log::Fehler(L"settings.json konnte nicht gespeichert werden.");
 }

@@ -230,6 +230,14 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
     SetTimer(m_hwnd, kTimerHund, 50, nullptr);
 
+    if (!imTrayStarten && !e.einrichtungErledigt) {
+        for (const auto& p : m_engine.UnbekannteProgramme()) m_lernen.emplace_back(p, false);
+        if (m_lernen.empty()) {
+            e.einrichtungErledigt = true;
+            m_whitelist.SetzeEinstellungen(e);
+        }
+    }
+
     if (!imTrayStarten) {
         ShowWindow(m_hwnd, SW_SHOWNORMAL);
         UpdateWindow(m_hwnd);
@@ -646,6 +654,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         default: EinstellungenZeichnen(g, fw, fh); break;
         }
         ScrollleisteZeichnen(g);
+        if (!m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
     }
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
     SelectObject(mem, alt);
@@ -1256,6 +1265,49 @@ void MainWindow::HundAnimieren() {
     ReleaseDC(m_hwnd, fenster);
 }
 
+void MainWindow::LernmodusZeichnen(Graphics& g, float breite, float hoehe) {
+    m_bereiche.clear(); // alles darunter ist gesperrt
+    m_daumen = RectF();
+    SetRectEmpty(&m_hundRect);
+    SolidBrush dunkel(GdiFarbe(0x000000, 170));
+    g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
+
+    const float zh = S(40);
+    const size_t proSeite = static_cast<size_t>(std::max(1.0f, (hoehe - S(260)) / zh));
+    const size_t seiten = (m_lernen.size() + proSeite - 1) / proSeite;
+    m_lernSeite %= seiten;
+    const size_t von = m_lernSeite * proSeite, bis = std::min(m_lernen.size(), von + proSeite);
+
+    const float b = std::min(S(820), breite - S(60)), h = S(190) + zh * static_cast<float>(bis - von);
+    RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
+    RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+    RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
+    HundZeichnen(g, RectF(karte.X + S(18), karte.Y + S(18), S(60), S(60)), HundZustand::Aufmerksam, false);
+    Text(g, L"Erst mal beschnuppern: Wen kennst du davon?", m_schrift.titel.get(), farbe::Text,
+         RectF(karte.X + S(92), karte.Y + S(22), b - S(110), S(26)));
+    Text(g, L"Diese Programme sind nicht signiert. Hake nur an, was du selbst installiert hast.", m_schrift.klein.get(),
+         farbe::TextGedimmt, RectF(karte.X + S(92), karte.Y + S(50), b - S(110), S(20)));
+
+    float y = karte.Y + S(94);
+    for (size_t i = von; i < bis; ++i, y += zh) {
+        const auto& [pfad, an] = m_lernen[i];
+        RectF zeile(karte.X + S(20), y, b - S(40), zh - S(6));
+        RundFuellen(g, zeile, S(7), GdiFarbe(Hover(zeile) ? farbe::Rahmen : farbe::Hintergrund));
+        RectF box(zeile.X + S(10), zeile.Y + S(8), S(18), S(18));
+        RundFuellen(g, box, S(4), GdiFarbe(an ? farbe::Sicher : farbe::Rahmen));
+        if (an) Text(g, L"✓", m_schrift.fett.get(), farbe::Hintergrund, box, false, StringAlignmentCenter);
+        Text(g, pfad, m_schrift.klein.get(), farbe::Text, RectF(box.GetRight() + S(10), zeile.Y, zeile.Width - S(50), zeile.Height), true);
+        BereichMerken(zeile, Aktion::LernHaken, i);
+    }
+
+    const float ky = karte.GetBottom() - S(48);
+    float l = Knopf(g, karte.GetRight() - S(20), ky, L"Angehakten vertrauen", Primaer, Aktion::LernFertig) - S(8);
+    Knopf(g, l, ky, L"Überspringen", Sekundaer, Aktion::LernAbbrechen);
+    if (seiten > 1)
+        KnopfLinks(g, karte.X + S(20), ky, L"Weitere ▸  (" + std::to_wstring(m_lernSeite + 1) + L"/" + std::to_wstring(seiten) + L")",
+                   Sekundaer, Aktion::Blockiert);
+}
+
 // ===========================================================================
 // Logik
 // ===========================================================================
@@ -1287,6 +1339,24 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::LernHaken:
+        if (b.id < m_lernen.size()) m_lernen[b.id].second = !m_lernen[b.id].second;
+        break;
+    case Aktion::Blockiert: // "Weitere"
+        ++m_lernSeite;
+        break;
+    case Aktion::LernFertig:
+    case Aktion::LernAbbrechen: {
+        if (b.aktion == Aktion::LernFertig)
+            for (const auto& [pfad, an] : m_lernen)
+                if (an) m_whitelist.ProgrammHinzufuegen(pfad);
+        m_lernen.clear();
+        Einstellungen e = m_whitelist.HoleEinstellungen();
+        e.einrichtungErledigt = true;
+        m_whitelist.SetzeEinstellungen(e);
+        VertrauenHinzufuegen({});
+        break;
+    }
     case Aktion::OrdnerVertrauen:
         OrdnerVertrauen(b.text);
         break;

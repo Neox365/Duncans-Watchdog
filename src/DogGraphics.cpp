@@ -48,7 +48,7 @@ const wchar_t* ZustandsTitel(HundZustand z) {
 const wchar_t* ZustandsText(HundZustand z) {
     switch (z) {
     case HundZustand::Aufmerksam: return L"Wachhund schlägt an – Unbekannte Aktivität";
-    case HundZustand::Alarm:      return L"Alarm! Verdächtige Änderung blockiert/gemeldet";
+    case HundZustand::Alarm:      return L"Alarm! Verdächtige Änderung gemeldet";
     case HundZustand::Schlafend:  return L"Wachhund pausiert";
     default:                      return L"Wachhund aktiv – Alles ruhig im Revier";
     }

@@ -35,6 +35,7 @@ private:
         Keine, Tab, PauseUmschalten, Leeren,
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
+        LernHaken, LernFertig, LernAbbrechen, Blockiert,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -64,6 +65,7 @@ private:
     void AutostartZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void EinstellungenZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
+    void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
 
     // Bausteine
     float Knopf(Gdiplus::Graphics& g, float rechts, float y, const std::wstring& text, int stil,
@@ -135,6 +137,8 @@ private:
     size_t m_ereignisseGesamt = 0;
     int m_filter = 0;       // 0 alle, sonst static_cast<int>(Kategorie)
     std::wstring m_suche;   // Suchtext im Alarm-Log
+    std::vector<std::pair<std::wstring, bool>> m_lernen; // Lernmodus: Pfad, angehakt (leer = aus)
+    size_t m_lernSeite = 0;
     std::vector<NetzProzess> m_netz;
     SYSTEMTIME m_netzZeit{};
     std::vector<AutostartEintrag> m_autostart;

@@ -17,6 +17,7 @@ struct Einstellungen {
     bool pausiert           = false; // Gesamte Überwachung pausiert
     bool mitWindowsStarten  = false; // HKCU\...\Run-Eintrag
     bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
+    bool einrichtungErledigt = false; // Lernmodus beim ersten Start gezeigt
 };
 
 class WhitelistManager {

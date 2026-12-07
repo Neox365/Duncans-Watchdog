@@ -120,6 +120,9 @@ public:
     static std::wstring ProzessPfad(DWORD pid);
 
     // Autostart-Eintrag (de)aktivieren – wie der Task-Manager über "StartupApproved", jederzeit umkehrbar.
+    // Unsignierte, noch nicht vertraute Programme (laufend, im Autostart) – für den Lernmodus
+    std::vector<std::wstring> UnbekannteProgramme() const;
+
     static std::vector<AutostartEintrag> AutostartListe(); // Aufrufer-Thread braucht COM
     static bool AutostartIstAktiv(int ort, const std::wstring& name);
     static bool AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler);
@@ -135,7 +138,9 @@ private:
     void Melden(Ereignis e);
     bool SensorLaeuft(Sensor s) const { return !m_pausiert.load() && SensorAktiv(s); }
     bool IstSystemPfad(const std::wstring& pfadKlein) const;
-    bool ErstmalsGemeldet(const std::wstring& schluessel);
+    // true = noch nie gemeldet. merken = auch über Neustarts hinweg nicht erneut melden.
+    bool ErstmalsGemeldet(const std::wstring& schluessel, const std::wstring& pfad, bool merken);
+    void GesehenSpeichern() const; // Aufrufer hält m_gemeldetMutex
 
     WhitelistManager& m_whitelist;
     HWND m_fenster = nullptr;
@@ -156,6 +161,7 @@ private:
 
     std::mutex m_gemeldetMutex;
     std::unordered_set<std::wstring> m_gemeldet;
+    std::unordered_map<std::wstring, std::wstring> m_gesehen; // Schlüssel -> Dateistand (data/gesehen.json)
 
     mutable std::shared_mutex m_pidMutex;
     std::unordered_set<DWORD> m_lebendePids;
