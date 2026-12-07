@@ -45,6 +45,8 @@ Alles liegt neben der `.exe` im Ordner `data\` und wird **nicht** ins Repository
 data\settings.json    Sensor-Schalter und Optionen
 data\whitelist.json   vertrauenswürdige Ordner und Programme
 data\watchdog.log     Protokoll aller Funde (rotiert ab 2 MB)
+data\verlauf.json     Funde des Alarm-Logs (bleiben nach Neustart erhalten)
+data\autostart.json   letzter Autostart-Stand (erkennt Änderungen bei beendetem Wachhund)
 ```
 
 ## Bauen

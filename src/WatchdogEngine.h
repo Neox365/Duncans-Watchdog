@@ -48,6 +48,8 @@ struct Ereignis {
     DWORD pid = 0;        // Laufender Prozess (0 = keiner)
     SignaturInfo signatur;
     bool vertraut = false; // vom Nutzer nachträglich als vertrauenswürdig markiert
+    int autostartOrt = -1;      // 0 HKCU, 1 HKLM, 2 HKLM 32-Bit, 3 Benutzer-Ordner, 4 gemeinsamer Ordner
+    std::wstring autostartName; // Name des Registry-Werts bzw. der Datei
 };
 
 struct NetzVerbindung {
@@ -108,6 +110,10 @@ public:
     static SignaturInfo SignaturPruefen(const std::wstring& pfad);
 
     static std::wstring ProzessPfad(DWORD pid);
+
+    // Autostart-Eintrag (de)aktivieren – wie der Task-Manager über "StartupApproved", jederzeit umkehrbar.
+    static bool AutostartIstAktiv(int ort, const std::wstring& name);
+    static bool AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler);
 
 private:
     void AutostartSchleife(std::stop_token st);

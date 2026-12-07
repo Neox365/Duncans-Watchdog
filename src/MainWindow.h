@@ -33,7 +33,7 @@ public:
 private:
     enum class Aktion {
         Keine, Tab, PauseUmschalten, Leeren,
-        OrdnerOeffnen, Vertrauen, ProzessBeenden,
+        OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -79,6 +79,9 @@ private:
     // --- Logik ------------------------------------------------------------------
     void Klicken(const Klickbereich& b);
     void EreignisseAbholen();
+    void VerlaufLaden();          // data\verlauf.json – Funde überleben Neustarts
+    void VerlaufSpeichern() const;
+    void AutostartUmschalten(uint64_t ereignisId);
     void ZustandAktualisieren();
     HundZustand ZustandBerechnen() const;
     void PauseSetzen(bool pausiert);

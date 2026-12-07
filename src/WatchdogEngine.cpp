@@ -1,6 +1,7 @@
 // WatchdogEngine.cpp – Implementierung der drei Hintergrund-Sensoren
 #include "WatchdogEngine.h"
 #include "Common.h"
+#include "Json.h"
 #include "Log.h"
 #include "WhitelistManager.h"
 
@@ -371,6 +372,47 @@ bool WatchdogEngine::ProzessLaeuft(DWORD pid) const {
     return m_lebendePids.count(pid) != 0;
 }
 
+namespace {
+
+HKEY FreigabeWurzel(int ort) { return (ort == 0 || ort == 3) ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE; }
+
+std::wstring FreigabeSchluessel(int ort) {
+    std::wstring s = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\";
+    return s + (ort >= 3 ? L"StartupFolder" : ort == 2 ? L"Run32" : L"Run");
+}
+
+} // namespace
+
+bool WatchdogEngine::AutostartIstAktiv(int ort, const std::wstring& name) {
+    BYTE daten[32] = {};
+    DWORD n = sizeof(daten);
+    if (RegGetValueW(FreigabeWurzel(ort), FreigabeSchluessel(ort).c_str(), name.c_str(),
+                     RRF_RT_REG_BINARY | RRF_SUBKEY_WOW6464KEY, nullptr, daten, &n) != ERROR_SUCCESS)
+        return true; // kein Vermerk = aktiv
+    return (daten[0] & 1) == 0;
+}
+
+bool WatchdogEngine::AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler) {
+    HKEY key = nullptr;
+    LSTATUS r = RegCreateKeyExW(FreigabeWurzel(ort), FreigabeSchluessel(ort).c_str(), 0, nullptr, 0,
+                                KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
+    if (r == ERROR_SUCCESS) {
+        BYTE daten[12] = {};
+        daten[0] = aktiv ? 2 : 3;
+        if (!aktiv) GetSystemTimeAsFileTime(reinterpret_cast<FILETIME*>(daten + 4));
+        r = RegSetValueExW(key, name.c_str(), 0, REG_BINARY, daten, sizeof(daten));
+        RegCloseKey(key);
+    }
+    if (r != ERROR_SUCCESS) {
+        fehler = r == ERROR_ACCESS_DENIED
+                     ? L"Zugriff verweigert. Dieser Eintrag gilt für alle Benutzer und braucht Administratorrechte."
+                     : L"Der Eintrag konnte nicht geändert werden (Fehler " + std::to_wstring(r) + L").";
+        return false;
+    }
+    log::Warnung((aktiv ? L"Autostart wieder aktiviert: " : L"Autostart deaktiviert: ") + name);
+    return true;
+}
+
 // ===========================================================================
 // 1) Revier- & Autostart-Wächter
 // ===========================================================================
@@ -551,9 +593,23 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
         warten.push_back(o.ereignis);
     }
 
+    // Letzter bekannter Stand aus data\autostart.json – damit Änderungen auffallen, während der Wachhund aus war
+    const std::wstring standPfad = DatenOrdner() + L"\\autostart.json";
+    json::Wert stand = json::Wert::Objekt();
+    if (auto w = json::DateiLesen(standPfad); w && w->IstObjekt()) stand = std::move(*w);
+
+    auto standSpeichern = [&](int ortNr, const WerteKarte& werte) {
+        json::Wert o = json::Wert::Objekt();
+        for (const auto& [name, wert] : werte) o.Setzen(name, json::Wert::Text(wert));
+        stand.Setzen(std::to_wstring(ortNr), std::move(o));
+        if (!json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
+    };
+
     // Meldet neue/geänderte/entfernte Einträge zwischen zwei Ständen
-    auto vergleichen = [this](const WerteKarte& alt, const WerteKarte& neu, const wchar_t* ort, bool istOrdner) {
+    auto vergleichen = [this](const WerteKarte& alt, const WerteKarte& neu, const wchar_t* ort, bool istOrdner,
+                              int ortNr, bool offline) {
         if (!SensorLaeuft(Sensor::Autostart)) return; // pausiert: Stand still übernehmen
+        const std::wstring zusatz = offline ? L"Geändert, während der Wachhund aus war  ·  " : L"";
         for (const auto& [name, wert] : neu) {
             auto it = alt.find(name);
             if (it != alt.end() && it->second == wert) continue;
@@ -568,7 +624,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             e.kategorie = Kategorie::Autostart;
             e.schwere = Schwere::Alarm;
             e.titel = (geaendert ? L"Autostart-Eintrag geändert: " : L"Neuer Autostart-Eintrag: ") + name;
-            e.detail = std::wstring(L"Ort: ") + ort;
+            e.detail = zusatz + L"Ort: " + ort;
+            e.autostartOrt = ortNr;
+            e.autostartName = name;
             if (!istOrdner) e.detail += L"  ·  Befehl: " + wert;
             e.pfad = ziel;
             e.signatur = SignaturPruefen(ziel);
@@ -580,11 +638,27 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             e.kategorie = Kategorie::Autostart;
             e.schwere = Schwere::Info;
             e.titel = L"Autostart-Eintrag entfernt: " + name;
-            e.detail = std::wstring(L"Ort: ") + ort;
+            e.detail = zusatz + L"Ort: " + ort;
             e.pfad = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ExeAusBefehl(wert);
             Melden(std::move(e));
         }
     };
+
+    // Beim Start: Stand von damals mit heute vergleichen
+    auto startVergleich = [&](int ortNr, const WerteKarte& jetzt, const std::wstring& ort, bool istOrdner) {
+        if (!SensorLaeuft(Sensor::Autostart)) return; // alten Stand behalten
+        if (const json::Wert* o = stand.Finde(std::to_wstring(ortNr))) {
+            WerteKarte alt;
+            for (const auto& [name, wert] : o->Eintraege()) alt[name] = wert.AlsText();
+            vergleichen(alt, jetzt, ort.c_str(), istOrdner, ortNr, true);
+        }
+        standSpeichern(ortNr, jetzt);
+    };
+    for (int i = 0; i < 3; ++i)
+        if (schluessel[i].h) startVergleich(i, schluessel[i].werte, schluessel[i].anzeige, false);
+    for (int i = 0; i < 2; ++i)
+        if (ordner[i].verzeichnis != INVALID_HANDLE_VALUE)
+            startVergleich(3 + i, ordner[i].dateien, std::wstring(ordner[i].anzeige) + L" (" + ordner[i].pfad + L")", true);
 
     while (!st.stop_requested()) {
         DWORD r = WaitForMultipleObjects(static_cast<DWORD>(warten.size()), warten.data(), FALSE, INFINITE);
@@ -597,7 +671,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
         for (auto& k : schluessel) {
             if (k.ereignis != ausgeloest) continue;
             WerteKarte neu = RunWerteLesen(k.h);
-            vergleichen(k.werte, neu, k.anzeige, false);
+            const int ortNr = static_cast<int>(&k - schluessel);
+            vergleichen(k.werte, neu, k.anzeige, false, ortNr, false);
+            if (SensorLaeuft(Sensor::Autostart)) standSpeichern(ortNr, neu);
             k.werte = std::move(neu);
             RegNotifyChangeKeyValue(k.h, FALSE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, k.ereignis, TRUE);
         }
@@ -607,7 +683,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             GetOverlappedResult(o.verzeichnis, &o.ov, &uebertragen, FALSE);
             WerteKarte neu = OrdnerLesen(o.pfad);
             std::wstring ort = std::wstring(o.anzeige) + L" (" + o.pfad + L")";
-            vergleichen(o.dateien, neu, ort.c_str(), true);
+            const int ortNr = 3 + static_cast<int>(&o - ordner);
+            vergleichen(o.dateien, neu, ort.c_str(), true, ortNr, false);
+            if (SensorLaeuft(Sensor::Autostart)) standSpeichern(ortNr, neu);
             o.dateien = std::move(neu);
             OrdnerUeberwachungStarten(o);
         }

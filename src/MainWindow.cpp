@@ -2,6 +2,7 @@
 // Sensoren & Whitelist, System-Tray und Benachrichtigungen.
 #include "MainWindow.h"
 #include "Common.h"
+#include "Json.h"
 #include "Log.h"
 #include "WhitelistManager.h"
 
@@ -201,6 +202,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
     m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
 
+    VerlaufLaden();
     m_zustand = ZustandBerechnen();
     IconsErzeugen();
     TrayHinzufuegen();
@@ -798,6 +800,11 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
     if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
+    if (e.autostartOrt >= 0) {
+        const bool aktiv = WatchdogEngine::AutostartIstAktiv(e.autostartOrt, e.autostartName);
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), aktiv ? L"Deaktivieren" : L"Wieder aktivieren",
+                           aktiv ? Gefahr : Sekundaer, Aktion::AutostartUmschalten, e.id) - S(8);
+    }
     if (!e.pfad.empty())
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, e.id, 0, e.pfad) - S(8);
 
@@ -1083,8 +1090,12 @@ void MainWindow::Klicken(const Klickbereich& b) {
         m_ereignisseGesamt = 0;
         m_scroll[0] = 0;
         m_engine.GemeldeteZuruecksetzen();
+        VerlaufSpeichern();
         ZustandAktualisieren();
         log::Info(L"Alarm-Log geleert.");
+        break;
+    case Aktion::AutostartUmschalten:
+        AutostartUmschalten(b.id);
         break;
     case Aktion::OrdnerOeffnen:
         ImExplorerZeigen(b.text);
@@ -1131,6 +1142,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
                 if (!e.pfad.empty()) e.vertraut = m_whitelist.IstVertraut(e.pfad);
             m_engine.NetzwerkJetztAktualisieren();
             ZustandAktualisieren();
+            VerlaufSpeichern();
         }
         break;
     case Aktion::DatenordnerOeffnen:
@@ -1149,6 +1161,7 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
         if (!e.pfad.empty() && m_whitelist.IstVertraut(e.pfad)) e.vertraut = true;
     m_engine.NetzwerkJetztAktualisieren();
     ZustandAktualisieren();
+    VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -1180,6 +1193,11 @@ void MainWindow::EreignisseAbholen() {
     for (auto& e : neu) {
         ++m_ereignisseGesamt;
         if (e.schwere == Schwere::Alarm) ++neueAlarme;
+        // Wiederholte Prozess-/Netzwerk-Funde ersetzen den alten Eintrag, statt den Verlauf zu füllen
+        if (e.kategorie == Kategorie::Prozess || e.kategorie == Kategorie::Netzwerk)
+            m_ereignisseGesamt -= std::erase_if(m_ereignisse, [&](const Ereignis& alt) {
+                return alt.kategorie == e.kategorie && alt.pfad == e.pfad;
+            });
         m_ereignisse.push_front(std::move(e));
     }
     while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
@@ -1201,7 +1219,75 @@ void MainWindow::EreignisseAbholen() {
         }
     }
     ZustandAktualisieren();
+    VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::AutostartUmschalten(uint64_t ereignisId) {
+    auto it = std::find_if(m_ereignisse.begin(), m_ereignisse.end(), [&](const Ereignis& e) { return e.id == ereignisId; });
+    if (it == m_ereignisse.end() || it->autostartOrt < 0) return;
+    const int ort = it->autostartOrt;          // Kopien: während der Rückfrage kann sich die Liste ändern
+    const std::wstring name = it->autostartName;
+    const bool aktiv = WatchdogEngine::AutostartIstAktiv(ort, name);
+    if (aktiv) {
+        std::wstring frage = L"Soll der Autostart-Eintrag „" + name + L"“ deaktiviert werden?\n\n"
+                             L"Er wird nicht gelöscht und lässt sich hier oder im Task-Manager wieder aktivieren.";
+        if (MessageBoxW(m_hwnd, frage.c_str(), L"Autostart deaktivieren", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    }
+    std::wstring fehler;
+    if (!WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler))
+        MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
+}
+
+void MainWindow::VerlaufLaden() {
+    auto w = json::DateiLesen(DatenOrdner() + L"\\verlauf.json");
+    if (!w || !w->IstListe()) return;
+    uint64_t id = 1ULL << 48; // eigener Bereich, kollidiert nicht mit neuen IDs der Engine
+    for (const auto& o : w->Elemente()) {
+        if (!o.IstObjekt() || m_ereignisse.size() >= kMaxEreignisse) continue;
+        auto text = [&](const wchar_t* k) { const json::Wert* v = o.Finde(k); return v ? v->AlsText() : std::wstring(); };
+        auto zahl = [&](const wchar_t* k, int von, int bis, int standard) {
+            const json::Wert* v = o.Finde(k);
+            double d = v ? v->AlsZahl(standard) : standard;
+            return d >= von && d <= bis ? static_cast<int>(d) : standard;
+        };
+        Ereignis e;
+        e.id = id++;
+        SYSTEMTIME& t = e.zeit;
+        swscanf_s(text(L"zeit").c_str(), L"%hu.%hu.%hu %hu:%hu:%hu", &t.wDay, &t.wMonth, &t.wYear, &t.wHour, &t.wMinute, &t.wSecond);
+        e.kategorie = static_cast<Kategorie>(zahl(L"kategorie", 0, 3, 0));
+        e.schwere = static_cast<Schwere>(zahl(L"schwere", 0, 2, 0));
+        e.titel = text(L"titel");
+        e.detail = text(L"detail");
+        e.pfad = text(L"pfad");
+        e.signatur.status = static_cast<SignaturStatus>(zahl(L"signatur", 0, 3, 0));
+        e.signatur.herausgeber = text(L"herausgeber");
+        e.autostartOrt = zahl(L"autostartOrt", 0, 4, -1);
+        e.autostartName = text(L"autostartName");
+        e.vertraut = !e.pfad.empty() && m_whitelist.IstVertraut(e.pfad);
+        m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
+    }
+    m_ereignisseGesamt = m_ereignisse.size();
+}
+
+void MainWindow::VerlaufSpeichern() const {
+    json::Wert liste = json::Wert::Liste();
+    for (const auto& e : m_ereignisse) {
+        json::Wert o = json::Wert::Objekt();
+        o.Setzen(L"zeit", json::Wert::Text(ZeitText(e.zeit, true)));
+        o.Setzen(L"kategorie", json::Wert::Zahl(static_cast<int>(e.kategorie)));
+        o.Setzen(L"schwere", json::Wert::Zahl(static_cast<int>(e.schwere)));
+        o.Setzen(L"titel", json::Wert::Text(e.titel));
+        o.Setzen(L"detail", json::Wert::Text(e.detail));
+        o.Setzen(L"pfad", json::Wert::Text(e.pfad));
+        o.Setzen(L"signatur", json::Wert::Zahl(static_cast<int>(e.signatur.status)));
+        o.Setzen(L"herausgeber", json::Wert::Text(e.signatur.herausgeber));
+        o.Setzen(L"autostartOrt", json::Wert::Zahl(e.autostartOrt));
+        o.Setzen(L"autostartName", json::Wert::Text(e.autostartName));
+        liste.Anhaengen(std::move(o));
+    }
+    if (!json::DateiSchreiben(DatenOrdner() + L"\\verlauf.json", liste))
+        log::Fehler(L"verlauf.json konnte nicht gespeichert werden.");
 }
 
 HundZustand MainWindow::ZustandBerechnen() const {

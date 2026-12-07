@@ -27,6 +27,7 @@ public:
     double AlsZahl(double standard = 0) const          { return m_typ == Typ::Zahl ? m_zahl : standard; }
     const std::wstring& AlsText() const                { return m_text; }
     const std::vector<Wert>& Elemente() const          { return m_liste; }
+    const std::vector<std::pair<std::wstring, Wert>>& Eintraege() const { return m_objekt; }
 
     // Objekt-Zugriff (nullptr, wenn Schlüssel fehlt)
     const Wert* Finde(const std::wstring& schluessel) const;
