@@ -72,7 +72,10 @@ src\main.cpp               Einstiegspunkt, Einzelinstanz, GDI+/COM
 src\WatchdogEngine.*       die drei Sensoren, Signaturprüfung, Prozess beenden
 src\WhitelistManager.*     Rudel-Whitelist und Einstellungen (JSON)
 src\DogGraphics.*          Wachhund-Emblem in 4 Zuständen, Icons
-src\MainWindow.*           Oberfläche (3 Tabs), Tray, Benachrichtigungen
+src\MainWindow*            Oberfläche (4 Tabs), Tray, Benachrichtigungen
+src\Verstecke.*            RunOnce, Aufgaben, Dienste, hosts/Proxy
+src\Hash.*, Geraete.*      Prüfsummen, Mikrofon/Kamera
+src\Installer.*            Installation pro Benutzer
 src\Json.*, Log.*          kleiner JSON-Parser, Protokoll
 src\Common.h               Farben, Hilfsfunktionen
 ```

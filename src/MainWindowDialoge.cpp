@@ -1,0 +1,159 @@
+// MainWindowDialoge.cpp – Details, Lernmodus und Hunde-Animation
+#include "MainWindow.h"
+#include "MainWindowIntern.h"
+
+using namespace Gdiplus;
+
+namespace wd {
+
+using namespace intern;
+
+void MainWindow::HintergrundMerken(HDC quelle) {
+    const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
+    if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
+    HDC fenster = GetDC(m_hwnd);
+    m_hundHintergrund = CreateCompatibleBitmap(fenster, b, h);
+    HDC ziel = CreateCompatibleDC(fenster);
+    HGDIOBJ alt = SelectObject(ziel, m_hundHintergrund);
+    BitBlt(ziel, 0, 0, b, h, quelle, m_hundRect.left, m_hundRect.top, SRCCOPY);
+    SelectObject(ziel, alt);
+    DeleteDC(ziel);
+    ReleaseDC(m_hwnd, fenster);
+}
+
+void MainWindow::HundAnimieren() {
+    // Nur wenn der Hund wirklich zu sehen ist und sich etwas ändert
+    if (m_tab != 0 || !m_hundHintergrund || IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;
+    const HundPose pose = PoseBerechnen(m_zustand, GetTickCount64());
+    if (pose == m_pose) return;
+    m_pose = pose;
+
+    const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
+    HDC fenster = GetDC(m_hwnd);
+    HDC mem = CreateCompatibleDC(fenster);
+    HDC hg = CreateCompatibleDC(fenster);
+    HBITMAP bild = CreateCompatibleBitmap(fenster, b, h);
+    HGDIOBJ altMem = SelectObject(mem, bild);
+    HGDIOBJ altHg = SelectObject(hg, m_hundHintergrund);
+    BitBlt(mem, 0, 0, b, h, hg, 0, 0, SRCCOPY);
+    {
+        Graphics g(mem);
+        HundZeichnen(g, RectF(S(10), S(6), S(140), S(140)), m_zustand, true, pose);
+    }
+    BitBlt(fenster, m_hundRect.left, m_hundRect.top, b, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, altMem);
+    SelectObject(hg, altHg);
+    DeleteObject(bild);
+    DeleteDC(mem);
+    DeleteDC(hg);
+    ReleaseDC(m_hwnd, fenster);
+}
+
+void MainWindow::DetailsOeffnen(uint64_t ereignisId) {
+    auto it = std::find_if(m_ereignisse.begin(), m_ereignisse.end(), [&](const Ereignis& e) { return e.id == ereignisId; });
+    if (it == m_ereignisse.end()) return;
+    Details d;
+    d.e = *it;
+    WIN32_FILE_ATTRIBUTE_DATA f{};
+    if (!d.e.pfad.empty() && GetFileAttributesExW(d.e.pfad.c_str(), GetFileExInfoStandard, &f)) {
+        auto zeit = [](const FILETIME& ft) {
+            FILETIME lokal;
+            SYSTEMTIME st;
+            FileTimeToLocalFileTime(&ft, &lokal);
+            FileTimeToSystemTime(&lokal, &st);
+            return ZeitText(st, true);
+        };
+        const ULONGLONG n = (static_cast<ULONGLONG>(f.nFileSizeHigh) << 32) | f.nFileSizeLow;
+        d.groesse = std::to_wstring((n + 1023) / 1024) + L" KB";
+        d.erstellt = zeit(f.ftCreationTime);
+        d.geaendert = zeit(f.ftLastWriteTime);
+        d.sha = Sha256(d.e.pfad);
+        d.e.signatur = WatchdogEngine::SignaturPruefen(d.e.pfad);
+    }
+    m_details = std::move(d);
+}
+
+void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
+    m_bereiche.clear();
+    m_daumen = RectF();
+    SetRectEmpty(&m_hundRect);
+    SolidBrush dunkel(GdiFarbe(0x000000, 170));
+    g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
+
+    const Details& d = *m_details;
+    const std::wstring unbekannt = L"–";
+    std::wstring signatur = SignaturText(d.e.signatur);
+    if (!d.e.signatur.herausgeber.empty()) signatur += L" von " + d.e.signatur.herausgeber;
+    const std::pair<const wchar_t*, std::wstring> zeilen[] = {
+        {L"Datei", d.e.pfad},
+        {L"Signatur", signatur},
+        {L"Größe", d.groesse},
+        {L"Erstellt", d.erstellt},
+        {L"Geändert", d.geaendert},
+        {L"Gestartet von", d.e.eltern},
+        {L"SHA-256", d.sha},
+        {L"Gefunden", ZeitText(d.e.zeit, true)},
+    };
+    const float b = std::min(S(860), breite - S(60)), h = S(160) + S(30) * static_cast<float>(std::size(zeilen));
+    RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
+    RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+    RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
+    const float x = karte.X + S(24);
+    Text(g, d.e.titel, m_schrift.ueberschrift.get(), farbe::Text, RectF(x, karte.Y + S(18), b - S(48), S(26)));
+    Text(g, d.e.detail, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, karte.Y + S(46), b - S(48), S(20)));
+    float y = karte.Y + S(78);
+    for (const auto& [name, wert] : zeilen) {
+        Text(g, name, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, y, S(110), S(26)));
+        Text(g, wert.empty() ? unbekannt : wert, m_schrift.klein.get(), farbe::Text, RectF(x + S(120), y, b - S(168), S(26)), true);
+        y += S(30);
+    }
+    const float ky = karte.GetBottom() - S(48);
+    float l = Knopf(g, karte.GetRight() - S(20), ky, L"Schließen", Primaer, Aktion::DetailsSchliessen) - S(8);
+    if (!d.sha.empty()) Knopf(g, l, ky, L"SHA-256 kopieren", Sekundaer, Aktion::ShaKopieren, 0, 0, d.sha);
+}
+
+void MainWindow::LernmodusZeichnen(Graphics& g, float breite, float hoehe) {
+    m_bereiche.clear(); // alles darunter ist gesperrt
+    m_daumen = RectF();
+    SetRectEmpty(&m_hundRect);
+    SolidBrush dunkel(GdiFarbe(0x000000, 170));
+    g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
+
+    const float zh = S(40);
+    const size_t proSeite = static_cast<size_t>(std::max(1.0f, (hoehe - S(260)) / zh));
+    const size_t seiten = (m_lernen.size() + proSeite - 1) / proSeite;
+    m_lernSeite %= seiten;
+    const size_t von = m_lernSeite * proSeite, bis = std::min(m_lernen.size(), von + proSeite);
+
+    const float b = std::min(S(820), breite - S(60)), h = S(190) + zh * static_cast<float>(bis - von);
+    RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
+    RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+    RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
+    HundZeichnen(g, RectF(karte.X + S(18), karte.Y + S(18), S(60), S(60)), HundZustand::Aufmerksam, false);
+    Text(g, L"Erst mal beschnuppern: Wen kennst du davon?", m_schrift.titel.get(), farbe::Text,
+         RectF(karte.X + S(92), karte.Y + S(22), b - S(110), S(26)));
+    Text(g, L"Diese Programme sind nicht signiert. Hake nur an, was du selbst installiert hast.", m_schrift.klein.get(),
+         farbe::TextGedimmt, RectF(karte.X + S(92), karte.Y + S(50), b - S(110), S(20)));
+
+    float y = karte.Y + S(94);
+    for (size_t i = von; i < bis; ++i, y += zh) {
+        const auto& [pfad, an] = m_lernen[i];
+        RectF zeile(karte.X + S(20), y, b - S(40), zh - S(6));
+        RundFuellen(g, zeile, S(7), GdiFarbe(Hover(zeile) ? farbe::Rahmen : farbe::Hintergrund));
+        RectF box(zeile.X + S(10), zeile.Y + S(8), S(18), S(18));
+        RundFuellen(g, box, S(4), GdiFarbe(an ? farbe::Sicher : farbe::Rahmen));
+        if (!an) RundRahmen(g, box, S(4), GdiFarbe(farbe::TextGedimmt), S(1));
+        if (an) Text(g, L"✓", m_schrift.fett.get(), farbe::Hintergrund, box, false, StringAlignmentCenter);
+        Text(g, pfad, m_schrift.klein.get(), farbe::Text, RectF(box.GetRight() + S(10), zeile.Y, zeile.Width - S(50), zeile.Height), true);
+        BereichMerken(zeile, Aktion::LernHaken, i);
+    }
+
+    const float ky = karte.GetBottom() - S(48);
+    float l = Knopf(g, karte.GetRight() - S(20), ky, L"Angehakten vertrauen", Primaer, Aktion::LernFertig) - S(8);
+    Knopf(g, l, ky, L"Überspringen", Sekundaer, Aktion::LernAbbrechen);
+    if (seiten > 1)
+        KnopfLinks(g, karte.X + S(20), ky, L"Weitere ▸  (" + std::to_wstring(m_lernSeite + 1) + L"/" + std::to_wstring(seiten) + L")",
+                   Sekundaer, Aktion::Blockiert);
+}
+
+} // namespace wd
