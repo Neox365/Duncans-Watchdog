@@ -15,7 +15,13 @@ int WINAPI wWinMain(HINSTANCE instanz, HINSTANCE, PWSTR befehlszeile, int) {
 
     // Nur eine Instanz: eine zweite holt das vorhandene Fenster nach vorne
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\DuncansWatchdog-Einzelinstanz");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    bool laeuftSchon = GetLastError() == ERROR_ALREADY_EXISTS;
+    // Direkt nach der Installation auf das Ende der alten Instanz warten
+    if (laeuftSchon && befehlszeile && wcsstr(befehlszeile, L"--nach-installation")) {
+        const DWORD r = WaitForSingleObject(mutex, 15000);
+        laeuftSchon = r != WAIT_OBJECT_0 && r != WAIT_ABANDONED;
+    }
+    if (laeuftSchon) {
         if (!imTray)
             if (HWND vorhanden = FindWindowW(wd::kFensterKlasse, nullptr)) {
                 DWORD pid = 0;

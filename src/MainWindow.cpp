@@ -4,6 +4,7 @@
 #include "Common.h"
 #include "Geraete.h"
 #include "Hash.h"
+#include "Installer.h"
 #include "Json.h"
 #include "Log.h"
 #include "WhitelistManager.h"
@@ -1276,6 +1277,16 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     }
     y += liste.Height;
 
+    // --- Installation -------------------------------------------------------------
+    y += S(28);
+    Text(g, L"Installation", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
+    if (!IstInstalliert()) Knopf(g, x0 + b, y, L"Installieren", Primaer, Aktion::Installieren);
+    y += S(36);
+    Text(g, IstInstalliert() ? std::wstring(L"Der Wachhund ist installiert und läuft aus seinem festen Zuhause.")
+                             : L"Gibt dem Wachhund ein festes Zuhause mit Startmenü-Eintrag: " + OrdnerVon(InstallationsPfad()),
+         m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, b, S(20)), true);
+    y += S(24);
+
     // --- Datenspeicher ------------------------------------------------------------
     y += S(28);
     Text(g, L"Datenspeicher", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
@@ -1468,6 +1479,19 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::Installieren: {
+        const std::wstring frage = L"Duncan's Watchdog hierhin installieren und von dort neu starten?\n\n" +
+                                   OrdnerVon(InstallationsPfad());
+        if (MessageBoxW(m_hwnd, frage.c_str(), L"Installieren", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
+        std::wstring fehler;
+        if (!wd::Installieren(m_whitelist.HoleEinstellungen().mitWindowsStarten, fehler)) {
+            MessageBoxW(m_hwnd, fehler.c_str(), L"Installieren", MB_ICONERROR);
+            break;
+        }
+        ShellExecuteW(nullptr, L"open", InstallationsPfad().c_str(), L"--nach-installation", nullptr, SW_SHOWNORMAL);
+        Beenden();
+        return;
+    }
     case Aktion::NetzAnsicht:
         m_zeigeLauscher = b.id == 1;
         m_scroll[1] = 0;

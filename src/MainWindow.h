@@ -37,7 +37,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };

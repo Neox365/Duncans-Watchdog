@@ -37,6 +37,7 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
 - **Autostart:** alle vorhandenen Autostart-Einträge mit Signatur, deaktivieren und wieder aktivieren.
 - **Sensoren & Whitelist:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
+- **Installieren** (unter *Sensoren & Whitelist*) kopiert das Programm nach `%LOCALAPPDATA%\\Programs\\DuncansWatchdog` und legt einen Startmenü-Eintrag an.
 - `DuncansWatchdog.exe --tray` startet direkt unsichtbar im Tray (so trägt sich der Autostart ein).
 
 ## Daten (portabel)
