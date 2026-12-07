@@ -1,0 +1,891 @@
+// WatchdogEngine.cpp – Implementierung der drei Hintergrund-Sensoren
+#include "WatchdogEngine.h"
+#include "Common.h"
+#include "Log.h"
+#include "WhitelistManager.h"
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <tlhelp32.h>
+#include <wintrust.h>
+#include <softpub.h>
+#include <mscat.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+namespace wd {
+
+// ===========================================================================
+// Texte
+// ===========================================================================
+const wchar_t* KategorieText(Kategorie k) {
+    switch (k) {
+    case Kategorie::Autostart: return L"Autostart";
+    case Kategorie::Prozess:   return L"Unbekannter Prozess";
+    case Kategorie::Netzwerk:  return L"Netzwerk";
+    default:                   return L"System";
+    }
+}
+
+const wchar_t* SignaturText(const SignaturInfo& s) {
+    switch (s.status) {
+    case SignaturStatus::Signiert:   return L"Signiert";
+    case SignaturStatus::Unsigniert: return L"Keine Signatur";
+    case SignaturStatus::Ungueltig:  return L"Signatur ungültig";
+    default:                         return L"Signatur unbekannt";
+    }
+}
+
+// ===========================================================================
+// Signaturprüfung (WinVerifyTrust) – komplett lokal, ohne Online-Sperrlistenabruf
+// ===========================================================================
+namespace {
+
+std::wstring HerausgeberAuslesen(HANDLE zustand) {
+    CRYPT_PROVIDER_DATA* daten = WTHelperProvDataFromStateData(zustand);
+    if (!daten) return {};
+    CRYPT_PROVIDER_SGNR* signer = WTHelperGetProvSignerFromChain(daten, 0, FALSE, 0);
+    if (!signer) return {};
+    CRYPT_PROVIDER_CERT* zert = WTHelperGetProvCertFromChain(signer, 0);
+    if (!zert || !zert->pCert) return {};
+    wchar_t name[256] = {};
+    CertGetNameStringW(zert->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name, 256);
+    return name;
+}
+
+// Führt WinVerifyTrust aus und schließt den Zustand wieder. Liefert den Rückgabewert.
+LONG Vertrauenspruefung(WINTRUST_DATA& wtd, std::wstring* herausgeber) {
+    GUID aktion = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    wtd.cbStruct = sizeof(wtd);
+    wtd.dwUIChoice = WTD_UI_NONE;
+    wtd.fdwRevocationChecks = WTD_REVOKE_NONE;
+    wtd.dwStateAction = WTD_STATEACTION_VERIFY;
+    // Keine Netzwerkzugriffe: nur zwischengespeicherte URLs, keine Sperrlistenprüfung
+    wtd.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+    LONG r = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &aktion, &wtd);
+    if (r == ERROR_SUCCESS && herausgeber) *herausgeber = HerausgeberAuslesen(wtd.hWVTStateData);
+    wtd.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &aktion, &wtd);
+    return r;
+}
+
+// Prüft, ob die Datei über einen Windows-Katalog (.cat) signiert ist (viele Systemdateien).
+bool KatalogSigniert(const std::wstring& pfad, std::wstring& herausgeber) {
+    HANDLE datei = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (datei == INVALID_HANDLE_VALUE) return false;
+
+    bool ergebnis = false;
+    for (const wchar_t* algo : {BCRYPT_SHA256_ALGORITHM, static_cast<const wchar_t*>(nullptr)}) {
+        HCATADMIN admin = nullptr;
+        if (!CryptCATAdminAcquireContext2(&admin, nullptr, algo, nullptr, 0)) continue;
+
+        DWORD hashLaenge = 0;
+        CryptCATAdminCalcHashFromFileHandle2(admin, datei, &hashLaenge, nullptr, 0);
+        std::vector<BYTE> hash(hashLaenge);
+        if (hashLaenge && CryptCATAdminCalcHashFromFileHandle2(admin, datei, &hashLaenge, hash.data(), 0)) {
+            HCATINFO katalog = CryptCATAdminEnumCatalogFromHash(admin, hash.data(), hashLaenge, 0, nullptr);
+            if (katalog) {
+                CATALOG_INFO info{};
+                info.cbStruct = sizeof(info);
+                if (CryptCATCatalogInfoFromContext(katalog, &info, 0)) {
+                    std::wstring tag;
+                    wchar_t hex[3];
+                    for (BYTE b : hash) { swprintf_s(hex, L"%02X", b); tag += hex; }
+
+                    WINTRUST_CATALOG_INFO wci{};
+                    wci.cbStruct = sizeof(wci);
+                    wci.pcwszCatalogFilePath = info.wszCatalogFile;
+                    wci.pcwszMemberFilePath = pfad.c_str();
+                    wci.pcwszMemberTag = tag.c_str();
+                    wci.pbCalculatedFileHash = hash.data();
+                    wci.cbCalculatedFileHash = hashLaenge;
+                    wci.hMemberFile = datei;
+                    wci.hCatAdmin = admin;
+
+                    WINTRUST_DATA wtd{};
+                    wtd.dwUnionChoice = WTD_CHOICE_CATALOG;
+                    wtd.pCatalog = &wci;
+                    ergebnis = Vertrauenspruefung(wtd, &herausgeber) == ERROR_SUCCESS;
+                }
+                CryptCATAdminReleaseCatalogContext(admin, katalog, 0);
+            }
+        }
+        CryptCATAdminReleaseContext(admin, 0);
+        if (ergebnis) break;
+        SetFilePointer(datei, 0, nullptr, FILE_BEGIN);
+    }
+    CloseHandle(datei);
+    return ergebnis;
+}
+
+SignaturInfo SignaturDirektPruefen(const std::wstring& pfad) {
+    SignaturInfo info;
+    WINTRUST_FILE_INFO dateiInfo{};
+    dateiInfo.cbStruct = sizeof(dateiInfo);
+    dateiInfo.pcwszFilePath = pfad.c_str();
+
+    WINTRUST_DATA wtd{};
+    wtd.dwUnionChoice = WTD_CHOICE_FILE;
+    wtd.pFile = &dateiInfo;
+    LONG r = Vertrauenspruefung(wtd, &info.herausgeber);
+
+    if (r == ERROR_SUCCESS) {
+        info.status = SignaturStatus::Signiert;
+    } else if (r == TRUST_E_NOSIGNATURE || r == TRUST_E_SUBJECT_FORM_UNKNOWN || r == TRUST_E_PROVIDER_UNKNOWN) {
+        // Keine eingebettete Signatur – vielleicht über einen Windows-Katalog signiert
+        info.status = KatalogSigniert(pfad, info.herausgeber) ? SignaturStatus::Signiert : SignaturStatus::Unsigniert;
+    } else if (r == static_cast<LONG>(ERROR_FILE_NOT_FOUND) || r == static_cast<LONG>(ERROR_PATH_NOT_FOUND) ||
+               r == static_cast<LONG>(ERROR_ACCESS_DENIED) || r == static_cast<LONG>(ERROR_SHARING_VIOLATION)) {
+        info.status = SignaturStatus::Unbekannt;
+    } else {
+        info.status = SignaturStatus::Ungueltig; // manipuliert, abgelaufen, nicht vertrauenswürdige Stammzertifizierung …
+    }
+    return info;
+}
+
+struct SignaturCacheEintrag {
+    FILETIME geaendert{};
+    ULONGLONG groesse = 0;
+    SignaturInfo info;
+};
+
+std::mutex g_sigMutex;
+std::unordered_map<std::wstring, SignaturCacheEintrag> g_sigCache;
+
+} // namespace
+
+SignaturInfo WatchdogEngine::SignaturPruefen(const std::wstring& pfad) {
+    if (pfad.empty()) return {};
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(pfad.c_str(), GetFileExInfoStandard, &fad)) return {};
+    ULONGLONG groesse = (static_cast<ULONGLONG>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+    std::wstring schluessel = Klein(pfad);
+    {
+        std::lock_guard lock(g_sigMutex);
+        auto it = g_sigCache.find(schluessel);
+        if (it != g_sigCache.end() && CompareFileTime(&it->second.geaendert, &fad.ftLastWriteTime) == 0 &&
+            it->second.groesse == groesse)
+            return it->second.info;
+    }
+    SignaturInfo info = SignaturDirektPruefen(pfad);
+    if (info.status != SignaturStatus::Unbekannt) {
+        std::lock_guard lock(g_sigMutex);
+        if (g_sigCache.size() > 4000) g_sigCache.clear();
+        g_sigCache[schluessel] = {fad.ftLastWriteTime, groesse, info};
+    }
+    return info;
+}
+
+// ===========================================================================
+// Allgemeine Hilfen
+// ===========================================================================
+namespace {
+
+// Wandelt "\Device\HarddiskVolume3\Programme\x.exe" in "C:\Programme\x.exe" um
+std::wstring NtPfadNachDos(const std::wstring& ntPfad) {
+    wchar_t laufwerke[512] = {};
+    DWORD n = GetLogicalDriveStringsW(static_cast<DWORD>(std::size(laufwerke)), laufwerke);
+    if (n == 0 || n > std::size(laufwerke)) return {};
+    for (const wchar_t* lw = laufwerke; *lw; lw += wcslen(lw) + 1) {
+        wchar_t geraet[3] = {lw[0], L':', 0};
+        wchar_t ziel[MAX_PATH] = {};
+        if (!QueryDosDeviceW(geraet, ziel, MAX_PATH)) continue;
+        size_t len = wcslen(ziel);
+        if (ntPfad.size() > len && _wcsnicmp(ntPfad.c_str(), ziel, len) == 0 && ntPfad[len] == L'\\')
+            return std::wstring(geraet) + ntPfad.substr(len);
+    }
+    return {};
+}
+
+// Fallback für Prozesse, die wir nicht öffnen dürfen (z. B. Dienste unter SYSTEM):
+// NtQuerySystemInformation(SystemProcessIdInformation) liefert den Bildpfad ohne Prozess-Handle.
+std::wstring PfadOhneHandle(DWORD pid) {
+    using NtQsiFn = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    static const auto ntQsi = reinterpret_cast<NtQsiFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    if (!ntQsi) return {};
+    struct UnicodeText { USHORT laenge; USHORT maxLaenge; PWSTR puffer; };
+    struct ProzessIdInfo { HANDLE pid; UnicodeText bild; };
+    std::vector<wchar_t> puffer(1024);
+    ProzessIdInfo info{reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(pid)),
+                       {0, static_cast<USHORT>(puffer.size() * sizeof(wchar_t)), puffer.data()}};
+    constexpr ULONG SystemProcessIdInformation = 88;
+    if (ntQsi(SystemProcessIdInformation, &info, sizeof(info), nullptr) != 0) return {};
+    return NtPfadNachDos(std::wstring(info.bild.puffer, info.bild.laenge / sizeof(wchar_t)));
+}
+
+} // namespace
+
+std::wstring WatchdogEngine::ProzessPfad(DWORD pid) {
+    std::wstring pfad;
+    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH * 4];
+        DWORD n = static_cast<DWORD>(std::size(buf));
+        if (QueryFullProcessImageNameW(h, 0, buf, &n)) pfad.assign(buf, n);
+        CloseHandle(h);
+    }
+    if (pfad.empty() && pid > 4) pfad = PfadOhneHandle(pid);
+    return pfad;
+}
+
+bool WatchdogEngine::ProzessBeenden(DWORD pid, const std::wstring& erwarteterPfad, std::wstring& fehler) {
+    if (pid == 0 || pid == 4 || pid == GetCurrentProcessId()) {
+        fehler = L"Dieser Prozess kann nicht beendet werden.";
+        return false;
+    }
+    // Schutz vor PID-Wiederverwendung: nur beenden, wenn die PID noch dieselbe .exe ist
+    std::wstring aktuell = ProzessPfad(pid);
+    if (aktuell.empty()) {
+        fehler = L"Der Prozess läuft nicht mehr oder ist geschützt.";
+        return false;
+    }
+    if (!erwarteterPfad.empty() && Klein(aktuell) != Klein(erwarteterPfad)) {
+        fehler = L"Die Prozess-ID gehört inzwischen zu einem anderen Programm – Abbruch zur Sicherheit.";
+        return false;
+    }
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+    if (!h) {
+        fehler = L"Zugriff verweigert. Für diesen Prozess sind Administratorrechte nötig.";
+        return false;
+    }
+    BOOL ok = TerminateProcess(h, 1);
+    CloseHandle(h);
+    if (!ok) {
+        fehler = L"Der Prozess konnte nicht beendet werden (Fehler " + std::to_wstring(GetLastError()) + L").";
+        return false;
+    }
+    log::Warnung(L"Prozess beendet durch Nutzer: PID " + std::to_wstring(pid) + L" – " + aktuell);
+    return true;
+}
+
+// ===========================================================================
+// Lebenszyklus
+// ===========================================================================
+WatchdogEngine::WatchdogEngine(WhitelistManager& whitelist) : m_whitelist(whitelist) {
+    m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    m_netzRefreshEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    m_eigenePid = GetCurrentProcessId();
+    m_eigenerPfadKlein = Klein(EigenerExePfad());
+    wchar_t win[MAX_PATH] = {};
+    GetWindowsDirectoryW(win, MAX_PATH);
+    m_windowsOrdnerKlein = Klein(win) + L"\\";
+    wchar_t pf[MAX_PATH] = {};
+    if (ExpandEnvironmentStringsW(L"%ProgramW6432%", pf, MAX_PATH) && pf[0] != L'%')
+        m_windowsAppsKlein = Klein(pf) + L"\\windowsapps\\";
+}
+
+WatchdogEngine::~WatchdogEngine() {
+    Stoppen();
+    if (m_stopEvent) CloseHandle(m_stopEvent);
+    if (m_netzRefreshEvent) CloseHandle(m_netzRefreshEvent);
+}
+
+void WatchdogEngine::Starten(HWND fenster) {
+    m_fenster = fenster;
+    ResetEvent(m_stopEvent);
+    m_autostartThread = std::jthread([this](std::stop_token st) { AutostartSchleife(st); });
+    m_prozessThread   = std::jthread([this](std::stop_token st) { ProzessSchleife(st); });
+    m_netzThread      = std::jthread([this](std::stop_token st) { NetzwerkSchleife(st); });
+    log::Info(L"Wachhund gestartet (Version " WATCHDOG_VERSION L").");
+}
+
+void WatchdogEngine::Stoppen() {
+    if (!m_autostartThread.joinable() && !m_prozessThread.joinable() && !m_netzThread.joinable()) return;
+    SetEvent(m_stopEvent);
+    for (auto* t : {&m_autostartThread, &m_prozessThread, &m_netzThread}) {
+        t->request_stop();
+        if (t->joinable()) t->join();
+    }
+    log::Info(L"Wachhund beendet.");
+}
+
+void WatchdogEngine::SetzePausiert(bool pausiert) {
+    if (m_pausiert.exchange(pausiert) == pausiert) return;
+    log::Info(pausiert ? L"Überwachung pausiert." : L"Überwachung fortgesetzt.");
+    SetEvent(m_netzRefreshEvent);
+}
+
+void WatchdogEngine::SetzeSensor(Sensor s, bool aktiv) {
+    if (m_sensorAktiv[static_cast<int>(s)].exchange(aktiv) == aktiv) return;
+    static const wchar_t* namen[] = {L"Autostart-Wächter", L"Prozess-Spürhund", L"Netzwerk-Wächter"};
+    log::Info(std::wstring(namen[static_cast<int>(s)]) + (aktiv ? L" eingeschaltet." : L" ausgeschaltet."));
+    if (s == Sensor::Netzwerk) SetEvent(m_netzRefreshEvent);
+}
+
+void WatchdogEngine::Melden(Ereignis e) {
+    e.id = m_naechsteId.fetch_add(1);
+    GetLocalTime(&e.zeit);
+
+    std::wstring logZeile = std::wstring(L"[") + KategorieText(e.kategorie) + L"] " + e.titel;
+    if (!e.pfad.empty()) logZeile += L" | " + e.pfad;
+    if (!e.detail.empty()) logZeile += L" | " + e.detail;
+    if (e.schwere != Schwere::Info && !e.pfad.empty()) logZeile += std::wstring(L" | ") + SignaturText(e.signatur);
+    switch (e.schwere) {
+    case Schwere::Alarm:   log::Alarm(logZeile); break;
+    case Schwere::Warnung: log::Warnung(logZeile); break;
+    default:               log::Info(logZeile); break;
+    }
+
+    {
+        std::lock_guard lock(m_ereignisMutex);
+        if (m_warteschlange.size() < 2000) m_warteschlange.push_back(std::move(e));
+    }
+    // Nur eine ausstehende Nachricht gleichzeitig, damit die UI nicht geflutet wird
+    if (m_fenster && !m_nachrichtAusstehend.exchange(true))
+        PostMessageW(m_fenster, WM_APP_ENGINE_EVENTS, 0, 0);
+}
+
+std::vector<Ereignis> WatchdogEngine::NeueEreignisseHolen() {
+    m_nachrichtAusstehend.store(false);
+    std::lock_guard lock(m_ereignisMutex);
+    std::vector<Ereignis> r;
+    r.swap(m_warteschlange);
+    return r;
+}
+
+bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel) {
+    std::lock_guard lock(m_gemeldetMutex);
+    return m_gemeldet.insert(schluessel).second;
+}
+
+void WatchdogEngine::GemeldeteZuruecksetzen() {
+    std::lock_guard lock(m_gemeldetMutex);
+    m_gemeldet.clear();
+}
+
+bool WatchdogEngine::IstSystemPfad(const std::wstring& pfadKlein) const {
+    // Alles unter C:\Windows gilt als System – außer temporären Ordnern.
+    // Store-Apps (Program Files\WindowsApps) sind paketsigniert und nur von TrustedInstaller beschreibbar.
+    if (BeginntMit(pfadKlein, m_windowsOrdnerKlein)) return !Enthaelt(pfadKlein, L"\\temp\\");
+    return !m_windowsAppsKlein.empty() && BeginntMit(pfadKlein, m_windowsAppsKlein);
+}
+
+bool WatchdogEngine::ProzessLaeuft(DWORD pid) const {
+    std::shared_lock lock(m_pidMutex);
+    return m_lebendePids.count(pid) != 0;
+}
+
+// ===========================================================================
+// 1) Revier- & Autostart-Wächter
+// ===========================================================================
+namespace {
+
+using WerteKarte = std::map<std::wstring, std::wstring>; // Name -> Befehl / Ziel
+
+struct RunSchluessel {
+    HKEY wurzel;
+    const wchar_t* unterschluessel;
+    REGSAM ansicht;
+    const wchar_t* anzeige;
+    HKEY h = nullptr;
+    HANDLE ereignis = nullptr;
+    WerteKarte werte;
+};
+
+struct AutostartOrdner {
+    std::wstring pfad;
+    const wchar_t* anzeige;
+    HANDLE verzeichnis = INVALID_HANDLE_VALUE;
+    HANDLE ereignis = nullptr;
+    OVERLAPPED ov{};
+    alignas(DWORD) BYTE puffer[4096];
+    WerteKarte dateien; // Dateiname -> Ziel (.lnk aufgelöst)
+};
+
+WerteKarte RunWerteLesen(HKEY h) {
+    WerteKarte r;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[16384];
+        DWORD nameLaenge = static_cast<DWORD>(std::size(name));
+        DWORD typ = 0, datenLaenge = 0;
+        LSTATUS s = RegEnumValueW(h, i, name, &nameLaenge, nullptr, &typ, nullptr, &datenLaenge);
+        if (s == ERROR_NO_MORE_ITEMS) break;
+        if (s != ERROR_SUCCESS && s != ERROR_MORE_DATA) break;
+        if (typ != REG_SZ && typ != REG_EXPAND_SZ) continue;
+        std::wstring daten(datenLaenge / sizeof(wchar_t) + 1, L'\0');
+        nameLaenge = static_cast<DWORD>(std::size(name));
+        DWORD laenge = static_cast<DWORD>(daten.size() * sizeof(wchar_t));
+        if (RegEnumValueW(h, i, name, &nameLaenge, nullptr, &typ, reinterpret_cast<BYTE*>(daten.data()), &laenge) != ERROR_SUCCESS)
+            continue;
+        daten.resize(wcsnlen(daten.c_str(), daten.size()));
+        r[name] = daten;
+    }
+    return r;
+}
+
+std::wstring Umgebung(const std::wstring& s) {
+    wchar_t buf[4096];
+    DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf, static_cast<DWORD>(std::size(buf)));
+    return (n > 0 && n <= std::size(buf)) ? std::wstring(buf) : s;
+}
+
+// Zieht den Programmpfad aus einer Befehlszeile ("C:\x\a.exe" --tray -> C:\x\a.exe)
+std::wstring ExeAusBefehl(const std::wstring& befehl) {
+    std::wstring b = Umgebung(befehl);
+    size_t start = b.find_first_not_of(L" \t");
+    if (start == std::wstring::npos) return {};
+    b = b.substr(start);
+    if (b[0] == L'"') {
+        size_t ende = b.find(L'"', 1);
+        return b.substr(1, ende == std::wstring::npos ? std::wstring::npos : ende - 1);
+    }
+    std::wstring klein = Klein(b);
+    for (const wchar_t* endung : {L".exe", L".com", L".bat", L".cmd", L".vbs", L".js", L".ps1", L".scr"}) {
+        size_t p = klein.find(endung);
+        if (p != std::wstring::npos) return b.substr(0, p + wcslen(endung));
+    }
+    size_t leer = b.find(L' ');
+    return b.substr(0, leer);
+}
+
+// Löst eine Verknüpfung (.lnk) im Autostart-Ordner auf (COM, nur lesend)
+std::wstring VerknuepfungAufloesen(const std::wstring& lnk) {
+    std::wstring ziel;
+    IShellLinkW* link = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
+        IPersistFile* datei = nullptr;
+        if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&datei)))) {
+            if (SUCCEEDED(datei->Load(lnk.c_str(), STGM_READ))) {
+                wchar_t buf[MAX_PATH * 2] = {};
+                if (SUCCEEDED(link->GetPath(buf, static_cast<int>(std::size(buf)), nullptr, SLGP_RAWPATH)))
+                    ziel = Umgebung(buf);
+            }
+            datei->Release();
+        }
+        link->Release();
+    }
+    return ziel;
+}
+
+WerteKarte OrdnerLesen(const std::wstring& ordner) {
+    WerteKarte r;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW((ordner + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (f == INVALID_HANDLE_VALUE) return r;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring name = fd.cFileName;
+        if (Klein(name) == L"desktop.ini") continue;
+        std::wstring voll = ordner + L"\\" + name;
+        std::wstring ziel = Enthaelt(Klein(name), L".lnk") ? VerknuepfungAufloesen(voll) : voll;
+        if (ziel.empty()) ziel = voll;
+        // Änderungszeit mitführen, damit überschriebene Dateien als "geändert" auffallen
+        wchar_t zeit[32];
+        swprintf_s(zeit, L"|%08lX%08lX", fd.ftLastWriteTime.dwHighDateTime, fd.ftLastWriteTime.dwLowDateTime);
+        r[name] = ziel + zeit;
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return r;
+}
+
+bool OrdnerUeberwachungStarten(AutostartOrdner& o) {
+    ResetEvent(o.ereignis);
+    o.ov = {};
+    o.ov.hEvent = o.ereignis;
+    return ReadDirectoryChangesW(o.verzeichnis, o.puffer, sizeof(o.puffer), FALSE,
+                                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
+                                 nullptr, &o.ov, nullptr) != FALSE;
+}
+
+std::wstring BekannterOrdner(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring r;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) r = p;
+    CoTaskMemFree(p);
+    return r;
+}
+
+} // namespace
+
+void WatchdogEngine::AutostartSchleife(std::stop_token st) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+
+    RunSchluessel schluessel[] = {
+        {HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+         L"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"},
+        {HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_WOW64_64KEY,
+         L"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"},
+        {HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_WOW64_32KEY,
+         L"HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"},
+    };
+    AutostartOrdner ordner[2];
+    ordner[0].pfad = BekannterOrdner(FOLDERID_Startup);
+    ordner[0].anzeige = L"Benutzer-Autostart-Ordner";
+    ordner[1].pfad = BekannterOrdner(FOLDERID_CommonStartup);
+    ordner[1].anzeige = L"Gemeinsamer Autostart-Ordner";
+
+    std::vector<HANDLE> warten{m_stopEvent};
+
+    for (auto& k : schluessel) {
+        if (RegOpenKeyExW(k.wurzel, k.unterschluessel, 0, KEY_READ | KEY_NOTIFY | k.ansicht, &k.h) != ERROR_SUCCESS) {
+            log::Warnung(std::wstring(L"Registry-Schlüssel kann nicht überwacht werden: ") + k.anzeige);
+            k.h = nullptr;
+            continue;
+        }
+        k.ereignis = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        k.werte = RunWerteLesen(k.h);
+        RegNotifyChangeKeyValue(k.h, FALSE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, k.ereignis, TRUE);
+        warten.push_back(k.ereignis);
+    }
+    for (auto& o : ordner) {
+        if (o.pfad.empty()) continue;
+        o.verzeichnis = CreateFileW(o.pfad.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+        if (o.verzeichnis == INVALID_HANDLE_VALUE) {
+            log::Warnung(L"Autostart-Ordner kann nicht überwacht werden: " + o.pfad);
+            continue;
+        }
+        o.ereignis = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        o.dateien = OrdnerLesen(o.pfad);
+        if (!OrdnerUeberwachungStarten(o)) {
+            CloseHandle(o.verzeichnis);
+            o.verzeichnis = INVALID_HANDLE_VALUE;
+            continue;
+        }
+        warten.push_back(o.ereignis);
+    }
+
+    // Meldet neue/geänderte/entfernte Einträge zwischen zwei Ständen
+    auto vergleichen = [this](const WerteKarte& alt, const WerteKarte& neu, const wchar_t* ort, bool istOrdner) {
+        if (!SensorLaeuft(Sensor::Autostart)) return; // pausiert: Stand still übernehmen
+        for (const auto& [name, wert] : neu) {
+            auto it = alt.find(name);
+            if (it != alt.end() && it->second == wert) continue;
+            bool geaendert = it != alt.end();
+
+            std::wstring ziel = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ExeAusBefehl(wert);
+            std::wstring zielKlein = Klein(ziel);
+            if (!zielKlein.empty() && zielKlein == m_eigenerPfadKlein) continue; // eigener Eintrag
+            if (m_whitelist.IstVertraut(ziel)) continue;
+
+            Ereignis e;
+            e.kategorie = Kategorie::Autostart;
+            e.schwere = Schwere::Alarm;
+            e.titel = (geaendert ? L"Autostart-Eintrag geändert: " : L"Neuer Autostart-Eintrag: ") + name;
+            e.detail = std::wstring(L"Ort: ") + ort;
+            if (!istOrdner) e.detail += L"  ·  Befehl: " + wert;
+            e.pfad = ziel;
+            e.signatur = SignaturPruefen(ziel);
+            Melden(std::move(e));
+        }
+        for (const auto& [name, wert] : alt) {
+            if (neu.count(name)) continue;
+            Ereignis e;
+            e.kategorie = Kategorie::Autostart;
+            e.schwere = Schwere::Info;
+            e.titel = L"Autostart-Eintrag entfernt: " + name;
+            e.detail = std::wstring(L"Ort: ") + ort;
+            e.pfad = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ExeAusBefehl(wert);
+            Melden(std::move(e));
+        }
+    };
+
+    while (!st.stop_requested()) {
+        DWORD r = WaitForMultipleObjects(static_cast<DWORD>(warten.size()), warten.data(), FALSE, INFINITE);
+        if (r == WAIT_OBJECT_0 || r == WAIT_FAILED || st.stop_requested()) break;
+        HANDLE ausgeloest = warten[r - WAIT_OBJECT_0];
+
+        // Kurz entprellen: Installer schreiben oft mehrere Werte direkt hintereinander
+        if (WaitForSingleObject(m_stopEvent, 250) == WAIT_OBJECT_0) break;
+
+        for (auto& k : schluessel) {
+            if (k.ereignis != ausgeloest) continue;
+            WerteKarte neu = RunWerteLesen(k.h);
+            vergleichen(k.werte, neu, k.anzeige, false);
+            k.werte = std::move(neu);
+            RegNotifyChangeKeyValue(k.h, FALSE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, k.ereignis, TRUE);
+        }
+        for (auto& o : ordner) {
+            if (o.ereignis != ausgeloest) continue;
+            DWORD uebertragen = 0;
+            GetOverlappedResult(o.verzeichnis, &o.ov, &uebertragen, FALSE);
+            WerteKarte neu = OrdnerLesen(o.pfad);
+            std::wstring ort = std::wstring(o.anzeige) + L" (" + o.pfad + L")";
+            vergleichen(o.dateien, neu, ort.c_str(), true);
+            o.dateien = std::move(neu);
+            OrdnerUeberwachungStarten(o);
+        }
+    }
+
+    for (auto& k : schluessel) {
+        if (k.h) RegCloseKey(k.h);
+        if (k.ereignis) CloseHandle(k.ereignis);
+    }
+    for (auto& o : ordner) {
+        if (o.verzeichnis != INVALID_HANDLE_VALUE) {
+            CancelIoEx(o.verzeichnis, &o.ov);
+            DWORD egal = 0;
+            GetOverlappedResult(o.verzeichnis, &o.ov, &egal, TRUE);
+            CloseHandle(o.verzeichnis);
+        }
+        if (o.ereignis) CloseHandle(o.ereignis);
+    }
+    CoUninitialize();
+}
+
+// ===========================================================================
+// 2) Prozess- & Signatur-Spürhund
+// ===========================================================================
+void WatchdogEngine::ProzessSchleife(std::stop_token st) {
+    std::unordered_map<DWORD, std::wstring> vorher; // PID -> exe-Name
+    bool basisGueltig = false;
+
+    while (!st.stop_requested()) {
+        if (WaitForSingleObject(m_stopEvent, 500) == WAIT_OBJECT_0) break;
+
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) continue;
+        std::unordered_map<DWORD, std::wstring> jetzt;
+        jetzt.reserve(vorher.size() + 16);
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+            jetzt.emplace(pe.th32ProcessID, pe.szExeFile);
+        CloseHandle(snap);
+
+        {
+            std::unique_lock lock(m_pidMutex);
+            m_lebendePids.clear();
+            for (const auto& [pid, name] : jetzt) m_lebendePids.insert(pid);
+        }
+
+        if (!SensorLaeuft(Sensor::Prozess)) {
+            basisGueltig = false; // nach dem Fortsetzen wird eine neue Ausgangsbasis genommen
+            continue;
+        }
+        if (basisGueltig) {
+            for (const auto& [pid, name] : jetzt) {
+                if (vorher.count(pid)) continue;
+                ProzessPruefen(pid, name);
+                if (st.stop_requested()) break;
+            }
+        }
+        vorher = std::move(jetzt);
+        basisGueltig = true;
+    }
+}
+
+void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName) {
+    if (pid == 0 || pid == 4 || pid == m_eigenePid) return;
+    std::wstring pfad = ProzessPfad(pid);
+    if (pfad.empty()) return; // bereits beendet oder geschützt
+    std::wstring klein = Klein(pfad);
+    if (klein == m_eigenerPfadKlein || IstSystemPfad(klein)) return;
+    if (m_whitelist.IstVertraut(pfad)) return;
+
+    bool kritisch = Enthaelt(klein, L"\\temp\\") || Enthaelt(klein, L"\\downloads\\") ||
+                    Enthaelt(klein, L"\\appdata\\roaming\\");
+    SignaturInfo sig = SignaturPruefen(pfad);
+    bool signiert = sig.IstSigniert();
+    if (!kritisch && signiert) return; // signiert und aus normalem Ort: kein Grund zu knurren
+
+    // Jede .exe nur einmal pro Sitzung melden (verhindert Spam bei Build-Tools u. Ä.)
+    if (!ErstmalsGemeldet(L"proz|" + klein)) return;
+
+    Ereignis e;
+    e.kategorie = Kategorie::Prozess;
+    e.pfad = pfad;
+    e.pid = pid;
+    e.signatur = sig;
+    if (kritisch && !signiert) {
+        e.schwere = Schwere::Alarm;
+        e.titel = L"Unsigniertes Programm aus kritischem Ordner gestartet: " + exeName;
+        e.detail = L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
+    } else if (kritisch) {
+        e.schwere = Schwere::Warnung;
+        e.titel = L"Programm aus kritischem Ordner gestartet: " + exeName;
+        e.detail = L"Signiert von " + (sig.herausgeber.empty() ? std::wstring(L"unbekannt") : sig.herausgeber) +
+                   L", startet aber aus Temp, Downloads oder AppData\\Roaming.";
+    } else {
+        e.schwere = Schwere::Warnung;
+        e.titel = L"Unsignierter Prozess gestartet: " + exeName;
+        e.detail = sig.status == SignaturStatus::Ungueltig ? L"Die digitale Signatur ist ungültig oder nicht vertrauenswürdig."
+                                                           : L"Die Datei besitzt keine digitale Signatur.";
+    }
+    Melden(std::move(e));
+}
+
+// ===========================================================================
+// 3) Netzwerk-Wächter
+// ===========================================================================
+namespace {
+
+bool IstLokalV4(const BYTE* b) {
+    if (b[0] == 0 || b[0] == 127 || b[0] == 10) return true;          // 0/8, Loopback, 10/8
+    if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;          // 172.16/12
+    if (b[0] == 192 && b[1] == 168) return true;                       // 192.168/16
+    if (b[0] == 169 && b[1] == 254) return true;                       // Link-Local
+    if (b[0] >= 224) return true;                                      // Multicast / reserviert
+    return false;
+}
+
+bool IstLokalV6(const BYTE* b) {
+    static const BYTE null[16] = {};
+    if (memcmp(b, null, 15) == 0 && (b[15] == 0 || b[15] == 1)) return true; // :: und ::1
+    if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return true;                 // fe80::/10
+    if ((b[0] & 0xFE) == 0xFC) return true;                                  // fc00::/7 (ULA)
+    if (b[0] == 0xFF) return true;                                           // Multicast
+    // IPv4-gemappt ::ffff:a.b.c.d
+    static const BYTE gemappt[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    if (memcmp(b, gemappt, 12) == 0) return IstLokalV4(b + 12);
+    return false;
+}
+
+template <typename Tabelle>
+bool TabelleHolen(ULONG familie, std::vector<BYTE>& puffer) {
+    DWORD groesse = static_cast<DWORD>(puffer.size());
+    for (int versuch = 0; versuch < 4; ++versuch) {
+        DWORD r = GetExtendedTcpTable(puffer.empty() ? nullptr : puffer.data(), &groesse, FALSE, familie,
+                                      TCP_TABLE_OWNER_PID_ALL, 0);
+        if (r == NO_ERROR) return true;
+        if (r != ERROR_INSUFFICIENT_BUFFER) return false;
+        puffer.resize(groesse + 4096);
+        groesse = static_cast<DWORD>(puffer.size());
+    }
+    return false;
+}
+
+} // namespace
+
+void WatchdogEngine::NetzwerkSchleife(std::stop_token st) {
+    HANDLE warten[] = {m_stopEvent, m_netzRefreshEvent};
+    bool warAktiv = false;
+    while (!st.stop_requested()) {
+        bool aktiv = SensorLaeuft(Sensor::Netzwerk);
+        if (aktiv) {
+            NetzwerkScannen(true);
+        } else if (warAktiv) {
+            std::lock_guard lock(m_netzMutex);
+            m_netz.clear();
+            if (m_fenster) PostMessageW(m_fenster, WM_APP_NETZWERK, 0, 0);
+        }
+        warAktiv = aktiv;
+        DWORD r = WaitForMultipleObjects(2, warten, FALSE, 2000);
+        if (r == WAIT_OBJECT_0) break;
+    }
+}
+
+void WatchdogEngine::NetzwerkScannen(bool melden) {
+    struct Roh { DWORD pid; std::wstring ip; uint16_t port; uint16_t lokal; };
+    std::vector<Roh> roh;
+    std::set<std::pair<DWORD, uint16_t>> lauschend; // (PID, Port) – eingehende Verbindungen ausfiltern
+
+    static thread_local std::vector<BYTE> puffer4, puffer6;
+    if (TabelleHolen<MIB_TCPTABLE_OWNER_PID>(AF_INET, puffer4)) {
+        auto* t = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(puffer4.data());
+        for (DWORD i = 0; i < t->dwNumEntries; ++i)
+            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN)
+                lauschend.insert({t->table[i].dwOwningPid, ntohs(static_cast<u_short>(t->table[i].dwLocalPort))});
+        for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+            const auto& z = t->table[i];
+            if (z.dwState != MIB_TCP_STATE_ESTAB && z.dwState != MIB_TCP_STATE_SYN_SENT) continue;
+            const BYTE* b = reinterpret_cast<const BYTE*>(&z.dwRemoteAddr);
+            if (IstLokalV4(b)) continue;
+            wchar_t ip[INET_ADDRSTRLEN] = {};
+            InetNtopW(AF_INET, &z.dwRemoteAddr, ip, INET_ADDRSTRLEN);
+            roh.push_back({z.dwOwningPid, ip, ntohs(static_cast<u_short>(z.dwRemotePort)),
+                           ntohs(static_cast<u_short>(z.dwLocalPort))});
+        }
+    }
+    if (TabelleHolen<MIB_TCP6TABLE_OWNER_PID>(AF_INET6, puffer6)) {
+        auto* t = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(puffer6.data());
+        for (DWORD i = 0; i < t->dwNumEntries; ++i)
+            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN)
+                lauschend.insert({t->table[i].dwOwningPid, ntohs(static_cast<u_short>(t->table[i].dwLocalPort))});
+        for (DWORD i = 0; i < t->dwNumEntries; ++i) {
+            const auto& z = t->table[i];
+            if (z.dwState != MIB_TCP_STATE_ESTAB && z.dwState != MIB_TCP_STATE_SYN_SENT) continue;
+            if (IstLokalV6(z.ucRemoteAddr)) continue;
+            wchar_t ip[INET6_ADDRSTRLEN] = {};
+            InetNtopW(AF_INET6, z.ucRemoteAddr, ip, INET6_ADDRSTRLEN);
+            roh.push_back({z.dwOwningPid, std::wstring(L"[") + ip + L"]", ntohs(static_cast<u_short>(z.dwRemotePort)),
+                           ntohs(static_cast<u_short>(z.dwLocalPort))});
+        }
+    }
+
+    // Nach Prozess gruppieren, eingehende Verbindungen (lokaler Port = eigener Lauschport) ignorieren
+    std::map<DWORD, NetzProzess> gruppen;
+    for (const auto& r : roh) {
+        if (r.pid == 0 || r.pid == 4) continue;
+        if (lauschend.count({r.pid, r.lokal})) continue;
+        auto& g = gruppen[r.pid];
+        g.pid = r.pid;
+        g.verbindungen.push_back({r.ip, r.port, r.lokal});
+    }
+
+    // PID -> Pfad zwischenspeichern; Einträge toter PIDs verwerfen
+    for (auto it = m_pidPfadCache.begin(); it != m_pidPfadCache.end();)
+        it = gruppen.count(it->first) ? std::next(it) : m_pidPfadCache.erase(it);
+
+    std::vector<NetzProzess> liste;
+    for (auto& [pid, g] : gruppen) {
+        auto it = m_pidPfadCache.find(pid);
+        if (it == m_pidPfadCache.end()) it = m_pidPfadCache.emplace(pid, ProzessPfad(pid)).first;
+        g.pfad = it->second;
+        g.name = g.pfad.empty() ? std::wstring(L"Unbekannter Prozess") : DateiName(g.pfad);
+        std::wstring klein = Klein(g.pfad);
+        g.signatur = SignaturPruefen(g.pfad);
+        g.vertraut = !g.pfad.empty() && (IstSystemPfad(klein) || m_whitelist.IstVertraut(g.pfad) || klein == m_eigenerPfadKlein);
+        std::sort(g.verbindungen.begin(), g.verbindungen.end(),
+                  [](const NetzVerbindung& a, const NetzVerbindung& b) { return a.zielIp < b.zielIp; });
+
+        // Unsignierte, nicht vertrauenswürdige Programme mit Internetverbindung melden (einmal pro .exe)
+        if (melden && !g.vertraut && !g.pfad.empty() && g.signatur.status != SignaturStatus::Signiert &&
+            g.signatur.status != SignaturStatus::Unbekannt && ErstmalsGemeldet(L"netz|" + klein)) {
+            Ereignis e;
+            e.kategorie = Kategorie::Netzwerk;
+            e.schwere = Schwere::Warnung;
+            e.titel = L"Unsigniertes Programm verbindet sich mit dem Internet: " + g.name;
+            e.detail = L"Ziel: " + g.verbindungen.front().zielIp + L":" + std::to_wstring(g.verbindungen.front().zielPort);
+            if (g.verbindungen.size() > 1)
+                e.detail += L"  (+" + std::to_wstring(g.verbindungen.size() - 1) + L" weitere Verbindungen)";
+            e.pfad = g.pfad;
+            e.pid = pid;
+            e.signatur = g.signatur;
+            Melden(std::move(e));
+        }
+        liste.push_back(std::move(g));
+    }
+
+    // Auffällige zuerst, dann alphabetisch
+    std::sort(liste.begin(), liste.end(), [](const NetzProzess& a, const NetzProzess& b) {
+        bool aAuff = a.IstAuffaellig();
+        bool bAuff = b.IstAuffaellig();
+        if (aAuff != bAuff) return aAuff;
+        int c = _wcsicmp(a.name.c_str(), b.name.c_str());
+        return c != 0 ? c < 0 : a.pid < b.pid;
+    });
+
+    bool geaendert;
+    {
+        std::lock_guard lock(m_netzMutex);
+        geaendert = liste.size() != m_netz.size();
+        for (size_t i = 0; !geaendert && i < liste.size(); ++i) {
+            const auto& a = liste[i];
+            const auto& b = m_netz[i];
+            geaendert = a.pid != b.pid || a.vertraut != b.vertraut || a.verbindungen.size() != b.verbindungen.size();
+            for (size_t j = 0; !geaendert && j < a.verbindungen.size(); ++j)
+                geaendert = a.verbindungen[j].zielIp != b.verbindungen[j].zielIp ||
+                            a.verbindungen[j].zielPort != b.verbindungen[j].zielPort;
+        }
+        if (geaendert) m_netz = std::move(liste);
+    }
+    if (geaendert && m_fenster) PostMessageW(m_fenster, WM_APP_NETZWERK, 0, 0);
+}
+
+std::vector<NetzProzess> WatchdogEngine::NetzwerkSchnappschuss() const {
+    std::lock_guard lock(m_netzMutex);
+    return m_netz;
+}
+
+void WatchdogEngine::NetzwerkJetztAktualisieren() {
+    SetEvent(m_netzRefreshEvent);
+}
+
+} // namespace wd

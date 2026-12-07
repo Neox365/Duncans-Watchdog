@@ -1,0 +1,1309 @@
+// MainWindow.cpp – komplette Oberfläche: Kopfzeile mit Tabs, Alarm-Log, Netzwerk-Monitor,
+// Sensoren & Whitelist, System-Tray und Benachrichtigungen.
+#include "MainWindow.h"
+#include "Common.h"
+#include "Log.h"
+#include "WhitelistManager.h"
+
+#include <windowsx.h>
+#include <dwmapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace Gdiplus;
+
+namespace wd {
+
+namespace {
+
+constexpr UINT_PTR kTimerSekunde = 1;
+constexpr UINT kMenueOeffnen = 1001;
+constexpr UINT kMenuePause   = 1002;
+constexpr UINT kMenueBeenden = 1003;
+constexpr UINT WM_APP_TAB    = WM_APP + 5; // wParam = Tab-Index (für Tests/Automatisierung)
+constexpr size_t kMaxEreignisse = 500;
+
+enum KnopfStil { Primaer = 0, Sekundaer = 1, Gefahr = 2, Erfolg = 3 };
+
+const wchar_t* const kTabNamen[3] = {L"Alarm-Log", L"Netzwerk-Monitor", L"Sensoren & Whitelist"};
+
+GraphicsPath* RundPfad(GraphicsPath& p, const RectF& r, float radius) {
+    float d = std::min(radius * 2, std::min(r.Width, r.Height));
+    if (d <= 0.5f) { p.AddRectangle(r); return &p; }
+    p.AddArc(r.X, r.Y, d, d, 180, 90);
+    p.AddArc(r.GetRight() - d, r.Y, d, d, 270, 90);
+    p.AddArc(r.GetRight() - d, r.GetBottom() - d, d, d, 0, 90);
+    p.AddArc(r.X, r.GetBottom() - d, d, d, 90, 90);
+    p.CloseFigure();
+    return &p;
+}
+
+void RundFuellen(Graphics& g, const RectF& r, float radius, const Color& c) {
+    GraphicsPath p;
+    SolidBrush b(c);
+    g.FillPath(&b, RundPfad(p, r, radius));
+}
+
+void RundRahmen(Graphics& g, const RectF& r, float radius, const Color& c, float dicke) {
+    GraphicsPath p;
+    Pen stift(c, dicke);
+    g.DrawPath(&stift, RundPfad(p, r, radius));
+}
+
+uint32_t SchwereFarbe(const Ereignis& e) {
+    if (e.vertraut) return farbe::Sicher;
+    switch (e.schwere) {
+    case Schwere::Alarm:   return farbe::Alarm;
+    case Schwere::Warnung: return farbe::Warnung;
+    default:               return farbe::Akzent;
+    }
+}
+
+uint32_t KategorieFarbe(Kategorie k) {
+    switch (k) {
+    case Kategorie::Autostart: return farbe::Alarm;
+    case Kategorie::Prozess:   return farbe::Warnung;
+    case Kategorie::Netzwerk:  return farbe::Akzent;
+    default:                   return farbe::Schlafend;
+    }
+}
+
+uint32_t SignaturFarbe(const SignaturInfo& s) {
+    switch (s.status) {
+    case SignaturStatus::Signiert:   return farbe::Sicher;
+    case SignaturStatus::Unsigniert: return farbe::Alarm;
+    case SignaturStatus::Ungueltig:  return farbe::Warnung;
+    default:                         return farbe::Schlafend;
+    }
+}
+
+std::wstring SignaturAbzeichen(const SignaturInfo& s) {
+    if (s.status == SignaturStatus::Signiert && !s.herausgeber.empty()) {
+        std::wstring h = s.herausgeber;
+        if (h.size() > 34) h = h.substr(0, 33) + L"…";
+        return L"Signiert: " + h;
+    }
+    return SignaturText(s);
+}
+
+// Ordner im Explorer öffnen und Datei markieren
+void ImExplorerZeigen(const std::wstring& pfad) {
+    if (pfad.empty()) return;
+    if (GetFileAttributesW(pfad.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(pfad.c_str())) {
+            SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+            ILFree(pidl);
+            return;
+        }
+    }
+    std::wstring ordner = OrdnerVon(pfad);
+    if (!ordner.empty() && GetFileAttributesW(ordner.c_str()) != INVALID_FILE_ATTRIBUTES)
+        ShellExecuteW(nullptr, L"open", ordner.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    else
+        MessageBoxW(nullptr, (L"Der Ordner existiert nicht mehr:\n" + pfad).c_str(), L"Duncan's Watchdog", MB_ICONINFORMATION);
+}
+
+// Ordner- bzw. Datei-Auswahl (IFileOpenDialog)
+std::wstring DialogAuswahl(HWND besitzer, bool ordner) {
+    std::wstring ergebnis;
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
+    DWORD optionen = 0;
+    dlg->GetOptions(&optionen);
+    if (ordner) {
+        dlg->SetOptions(optionen | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        dlg->SetTitle(L"Vertrauenswürdigen Ordner wählen");
+    } else {
+        COMDLG_FILTERSPEC filter[] = {{L"Programme (*.exe)", L"*.exe"}, {L"Alle Dateien", L"*.*"}};
+        dlg->SetFileTypes(2, filter);
+        dlg->SetOptions(optionen | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        dlg->SetTitle(L"Vertrauenswürdiges Programm wählen");
+    }
+    if (SUCCEEDED(dlg->Show(besitzer))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&item))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+                ergebnis = p;
+                CoTaskMemFree(p);
+            }
+            item->Release();
+        }
+    }
+    dlg->Release();
+    return ergebnis;
+}
+
+std::wstring Zeitstempel(const SYSTEMTIME& t) {
+    SYSTEMTIME heute;
+    GetLocalTime(&heute);
+    if (t.wDay == heute.wDay && t.wMonth == heute.wMonth && t.wYear == heute.wYear) return ZeitText(t, false);
+    wchar_t b[32];
+    swprintf_s(b, L"%02u.%02u. %02u:%02u", t.wDay, t.wMonth, t.wHour, t.wMinute);
+    return b;
+}
+
+} // namespace
+
+// ===========================================================================
+// Aufbau
+// ===========================================================================
+MainWindow::MainWindow(HINSTANCE instanz, WhitelistManager& whitelist, WatchdogEngine& engine)
+    : m_instanz(instanz), m_whitelist(whitelist), m_engine(engine) {}
+
+MainWindow::~MainWindow() {
+    if (m_nid.hWnd) Shell_NotifyIconW(NIM_DELETE, &m_nid);
+    IconsFreigeben();
+}
+
+bool MainWindow::Erstellen(bool imTrayStarten) {
+    m_taskbarErstellt = RegisterWindowMessageW(L"TaskbarCreated");
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = FensterProzedur;
+    wc.hInstance = m_instanz;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kFensterKlasse;
+    if (!RegisterClassExW(&wc)) return false;
+
+    m_hwnd = CreateWindowExW(0, kFensterKlasse, L"Duncan's Watchdog", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                             1000, 720, nullptr, nullptr, m_instanz, this);
+    if (!m_hwnd) return false;
+
+    // Dunkle Titelleiste passend zur Palette (Windows 10 20H1+ / Windows 11)
+    BOOL dunkel = TRUE;
+    DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dunkel, sizeof(dunkel));
+    COLORREF titel = RGB(0x1E, 0x1E, 0x2E), rand = RGB(0x36, 0x38, 0x52);
+    DwmSetWindowAttribute(m_hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &titel, sizeof(titel));
+    DwmSetWindowAttribute(m_hwnd, 34 /*DWMWA_BORDER_COLOR*/, &rand, sizeof(rand));
+
+    DpiAnwenden(GetDpiForWindow(m_hwnd));
+
+    // Mittig auf dem Arbeitsbereich platzieren
+    int b = static_cast<int>(S(1040)), h = static_cast<int>(S(740));
+    HMONITOR mon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    const RECT& a = mi.rcWork;
+    b = std::min(b, static_cast<int>(a.right - a.left));
+    h = std::min(h, static_cast<int>(a.bottom - a.top));
+    SetWindowPos(m_hwnd, nullptr, a.left + (a.right - a.left - b) / 2, a.top + (a.bottom - a.top - h) / 2, b, h,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+
+    Einstellungen e = m_whitelist.HoleEinstellungen();
+    m_engine.SetzePausiert(e.pausiert);
+    m_engine.SetzeSensor(Sensor::Autostart, e.autostartWaechter);
+    m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
+    m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
+
+    m_zustand = ZustandBerechnen();
+    IconsErzeugen();
+    TrayHinzufuegen();
+    ZustandAktualisieren();
+    SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
+
+    if (!imTrayStarten) {
+        ShowWindow(m_hwnd, SW_SHOWNORMAL);
+        UpdateWindow(m_hwnd);
+    }
+    return true;
+}
+
+void MainWindow::DpiAnwenden(UINT dpi) {
+    m_dpi = dpi ? dpi : 96;
+    m_schrift = {};
+    m_schrift.normal = std::make_unique<FontFamily>(L"Segoe UI");
+    m_schrift.halbfett = std::make_unique<FontFamily>(L"Segoe UI Semibold");
+    FontFamily* hf = m_schrift.halbfett->GetLastStatus() == Ok ? m_schrift.halbfett.get() : m_schrift.normal.get();
+    INT hfStil = hf == m_schrift.normal.get() ? FontStyleBold : FontStyleRegular;
+    m_schrift.titel        = std::make_unique<Font>(hf, S(18), hfStil, UnitPixel);
+    m_schrift.zustand      = std::make_unique<Font>(m_schrift.normal.get(), S(28), FontStyleBold, UnitPixel);
+    m_schrift.ueberschrift = std::make_unique<Font>(hf, S(16), hfStil, UnitPixel);
+    m_schrift.fett         = std::make_unique<Font>(hf, S(14.5f), hfStil, UnitPixel);
+    m_schrift.normalText   = std::make_unique<Font>(m_schrift.normal.get(), S(14), FontStyleRegular, UnitPixel);
+    m_schrift.klein        = std::make_unique<Font>(m_schrift.normal.get(), S(12.5f), FontStyleRegular, UnitPixel);
+    m_schrift.badge        = std::make_unique<Font>(hf, S(12), hfStil, UnitPixel);
+}
+
+void MainWindow::IconsErzeugen() {
+    IconsFreigeben();
+    int klein = GetSystemMetricsForDpi(SM_CXSMICON, m_dpi);
+    int gross = GetSystemMetricsForDpi(SM_CXICON, m_dpi);
+    for (int i = 0; i < 4; ++i) {
+        m_trayIcons[i] = HundIconErzeugen(static_cast<HundZustand>(i), std::max(klein, 16));
+        m_grosseIcons[i] = HundIconErzeugen(static_cast<HundZustand>(i), std::max(gross, 32));
+    }
+    m_ballonIcon = HundIconErzeugen(HundZustand::Alarm, std::max(gross * 2, 64));
+}
+
+void MainWindow::IconsFreigeben() {
+    for (int i = 0; i < 4; ++i) {
+        if (m_trayIcons[i]) DestroyIcon(m_trayIcons[i]);
+        if (m_grosseIcons[i]) DestroyIcon(m_grosseIcons[i]);
+        m_trayIcons[i] = m_grosseIcons[i] = nullptr;
+    }
+    if (m_ballonIcon) DestroyIcon(m_ballonIcon);
+    m_ballonIcon = nullptr;
+}
+
+// ===========================================================================
+// Fensterprozedur
+// ===========================================================================
+LRESULT CALLBACK MainWindow::FensterProzedur(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    MainWindow* self = nullptr;
+    if (msg == WM_NCCREATE) {
+        self = static_cast<MainWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        self->m_hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    return self ? self->Behandeln(msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == m_taskbarErstellt && m_taskbarErstellt) { // Explorer wurde neu gestartet
+        TrayHinzufuegen();
+        return 0;
+    }
+
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(m_hwnd, &ps);
+        Zeichnen(hdc);
+        EndPaint(m_hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_SIZE:
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+        return 0;
+
+    case WM_GETMINMAXINFO: {
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
+        mmi->ptMinTrackSize.x = static_cast<LONG>(S(900));
+        mmi->ptMinTrackSize.y = static_cast<LONG>(S(600));
+        return 0;
+    }
+
+    case WM_DPICHANGED: {
+        DpiAnwenden(HIWORD(wp));
+        IconsErzeugen();
+        ZustandAktualisieren();
+        TrayAktualisieren();
+        const RECT* r = reinterpret_cast<const RECT*>(lp);
+        SetWindowPos(m_hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+
+    case WM_MOUSEMOVE: {
+        m_maus = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (!m_mausVerfolgt) {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, m_hwnd, 0};
+            TrackMouseEvent(&tme);
+            m_mausVerfolgt = true;
+        }
+        if (m_daumenZiehen) {
+            float sicht = m_listenRect.Height;
+            float spiel = sicht - m_daumen.Height;
+            if (spiel > 1 && m_inhaltHoehe > sicht) {
+                float neu = m_ziehStartScroll + (static_cast<float>(m_maus.y) - m_ziehStartY) * (m_inhaltHoehe - sicht) / spiel;
+                m_scroll[m_tab] = std::clamp(neu, 0.0f, m_inhaltHoehe - sicht);
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        int idx = AktuellerBereich(m_maus);
+        if (idx != m_hoverIndex) {
+            m_hoverIndex = idx;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        m_mausVerfolgt = false;
+        m_maus = {-1, -1};
+        if (m_hoverIndex != -1) {
+            m_hoverIndex = -1;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+        }
+        return 0;
+
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(m_hwnd, &p);
+            SetCursor(LoadCursorW(nullptr, AktuellerBereich(p) >= 0 ? IDC_HAND : IDC_ARROW));
+            return TRUE;
+        }
+        break;
+
+    case WM_LBUTTONDOWN: {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (m_daumen.Width > 0 && m_daumen.Contains(static_cast<REAL>(p.x), static_cast<REAL>(p.y))) {
+            m_daumenZiehen = true;
+            m_ziehStartY = static_cast<float>(p.y);
+            m_ziehStartScroll = m_scroll[m_tab];
+            SetCapture(m_hwnd);
+            return 0;
+        }
+        m_gedruecktIndex = AktuellerBereich(p);
+        if (m_gedruecktIndex >= 0) SetCapture(m_hwnd);
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        if (m_daumenZiehen) {
+            m_daumenZiehen = false;
+            ReleaseCapture();
+            return 0;
+        }
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        int idx = AktuellerBereich(p);
+        int gedrueckt = m_gedruecktIndex;
+        m_gedruecktIndex = -1;
+        if (GetCapture() == m_hwnd) ReleaseCapture();
+        if (idx >= 0 && idx == gedrueckt) {
+            Klickbereich b = m_bereiche[static_cast<size_t>(idx)]; // Kopie: Klicken() zeichnet ggf. neu
+            Klicken(b);
+        }
+        return 0;
+    }
+    case WM_MOUSEWHEEL:
+        Scrollen(-static_cast<float>(GET_WHEEL_DELTA_WPARAM(wp)) / WHEEL_DELTA * S(72));
+        return 0;
+
+    case WM_KEYDOWN:
+        if (wp == VK_NEXT) Scrollen(m_listenRect.Height * 0.9f);
+        else if (wp == VK_PRIOR) Scrollen(-m_listenRect.Height * 0.9f);
+        else if (wp == VK_HOME) Scrollen(-1e9f);
+        else if (wp == VK_END) Scrollen(1e9f);
+        else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
+            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 2 : 1)) % 3;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+        }
+        return 0;
+
+    case WM_TIMER:
+        if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd))
+            InvalidateRect(m_hwnd, nullptr, FALSE); // Zeitangaben und "Prozess beenden"-Knöpfe aktuell halten
+        return 0;
+
+    case WM_CLOSE:
+        // X minimiert in den Tray – beendet wird nur über das Tray-Menü
+        ShowWindow(m_hwnd, SW_HIDE);
+        if (!m_trayHinweisGezeigt) {
+            m_trayHinweisGezeigt = true;
+            Benachrichtigen(L"Der Wachhund wacht weiter",
+                            L"Duncan's Watchdog läuft im Hintergrund. Rechtsklick auf das Hunde-Symbol im Tray für das Menü.", false);
+        }
+        return 0;
+
+    case WM_QUERYENDSESSION:
+        return TRUE;
+    case WM_ENDSESSION:
+        if (wp) Beenden();
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(m_hwnd, kTimerSekunde);
+        PostQuitMessage(0);
+        return 0;
+
+    case WM_COMMAND:
+        switch (LOWORD(wp)) {
+        case kMenueOeffnen: Zeigen(); break;
+        case kMenuePause:   PauseSetzen(!m_engine.IstPausiert()); break;
+        case kMenueBeenden: Beenden(); break;
+        }
+        return 0;
+
+    default:
+        break;
+    }
+
+    if (msg == WM_APP_ENGINE_EVENTS) {
+        EreignisseAbholen();
+        return 0;
+    }
+    if (msg == WM_APP_NETZWERK) {
+        m_netz = m_engine.NetzwerkSchnappschuss();
+        GetLocalTime(&m_netzZeit);
+        if (m_tab == 1) InvalidateRect(m_hwnd, nullptr, FALSE);
+        return 0;
+    }
+    if (msg == WM_APP_ZEIGEN) {
+        Zeigen();
+        return 0;
+    }
+    if (msg == WM_APP_TAB) {
+        Zeigen(static_cast<int>(wp) % 3);
+        return 0;
+    }
+    if (msg == WM_APP_TRAY) {
+        switch (LOWORD(lp)) {
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+        case WM_LBUTTONDBLCLK:
+            Zeigen();
+            break;
+        case WM_CONTEXTMENU:
+            TrayMenue();
+            break;
+        case NIN_BALLOONUSERCLICK:
+            Zeigen(0);
+            break;
+        }
+        return 0;
+    }
+    return DefWindowProcW(m_hwnd, msg, wp, lp);
+}
+
+int MainWindow::AktuellerBereich(POINT p) const {
+    for (size_t i = m_bereiche.size(); i-- > 0;)
+        if (m_bereiche[i].r.Contains(static_cast<REAL>(p.x), static_cast<REAL>(p.y))) return static_cast<int>(i);
+    return -1;
+}
+
+void MainWindow::Scrollen(float delta) {
+    float maxScroll = std::max(0.0f, m_inhaltHoehe - m_listenRect.Height);
+    float neu = std::clamp(m_scroll[m_tab] + delta, 0.0f, maxScroll);
+    if (neu != m_scroll[m_tab]) {
+        m_scroll[m_tab] = neu;
+        m_hoverIndex = -1;
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
+}
+
+// ===========================================================================
+// Zeichen-Bausteine
+// ===========================================================================
+void MainWindow::BereichMerken(const RectF& r, Aktion a, uint64_t id, DWORD pid, const std::wstring& t) {
+    RectF z = r;
+    if (m_listeGeclippt && !z.Intersect(m_listenRect)) return;
+    m_bereiche.push_back({z, a, id, pid, t});
+}
+
+bool MainWindow::Hover(const RectF& r) const {
+    if (m_maus.x < 0 || m_daumenZiehen) return false;
+    REAL x = static_cast<REAL>(m_maus.x), y = static_cast<REAL>(m_maus.y);
+    if (m_listeGeclippt && !m_listenRect.Contains(x, y)) return false;
+    return r.Contains(x, y);
+}
+
+void MainWindow::Text(Graphics& g, const std::wstring& t, const Font* f, uint32_t farbeRgb, const RectF& r,
+                      bool pfadKuerzen, StringAlignment h) {
+    if (t.empty() || r.Width <= 1) return;
+    StringFormat fmt(StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
+    fmt.SetTrimming(pfadKuerzen ? StringTrimmingEllipsisPath : StringTrimmingEllipsisCharacter);
+    fmt.SetLineAlignment(StringAlignmentCenter);
+    fmt.SetAlignment(h);
+    SolidBrush b(GdiFarbe(farbeRgb));
+    g.DrawString(t.c_str(), static_cast<INT>(t.size()), f, r, &fmt, &b);
+}
+
+float MainWindow::TextBreite(Graphics& g, const std::wstring& t, const Font* f) {
+    if (t.empty()) return 0;
+    StringFormat fmt(StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
+    RectF box;
+    g.MeasureString(t.c_str(), static_cast<INT>(t.size()), f, PointF(0, 0), &fmt, &box);
+    return std::ceil(box.Width);
+}
+
+float MainWindow::KnopfLinks(Graphics& g, float x, float y, const std::wstring& text, int stil, Aktion a, uint64_t id,
+                             const std::wstring& daten) {
+    float b = TextBreite(g, text, m_schrift.badge.get()) + S(24);
+    RectF r(x, y, b, S(28));
+    bool hover = Hover(r);
+    uint32_t vorder = farbe::Text;
+    switch (stil) {
+    case Primaer:
+        RundFuellen(g, r, S(7), GdiFarbe(hover ? Mischen(farbe::Akzent, 0xFFFFFF, 0.18f) : farbe::Akzent));
+        vorder = farbe::Hintergrund;
+        break;
+    case Sekundaer:
+        RundFuellen(g, r, S(7), GdiFarbe(hover ? Mischen(farbe::Rahmen, 0xFFFFFF, 0.08f) : farbe::Rahmen));
+        break;
+    case Gefahr:
+    case Erfolg: {
+        uint32_t c = stil == Gefahr ? farbe::Alarm : farbe::Sicher;
+        RundFuellen(g, r, S(7), GdiFarbe(c, hover ? 60 : 26));
+        RundRahmen(g, r, S(7), GdiFarbe(c, hover ? 200 : 110), S(1));
+        vorder = c;
+        break;
+    }
+    }
+    Text(g, text, m_schrift.badge.get(), vorder, r, false, StringAlignmentCenter);
+    BereichMerken(r, a, id, 0, daten);
+    return x + b;
+}
+
+float MainWindow::Knopf(Graphics& g, float rechts, float y, const std::wstring& text, int stil, Aktion a, uint64_t id,
+                        DWORD pid, const std::wstring& daten) {
+    float b = TextBreite(g, text, m_schrift.badge.get()) + S(24);
+    KnopfLinks(g, rechts - b, y, text, stil, a, id, daten);
+    if (pid && !m_bereiche.empty()) m_bereiche.back().pid = pid;
+    return rechts - b;
+}
+
+float MainWindow::Abzeichen(Graphics& g, float x, float y, const std::wstring& text, uint32_t farbeRgb) {
+    float b = TextBreite(g, text, m_schrift.badge.get()) + S(18);
+    RectF r(x, y, b, S(22));
+    RundFuellen(g, r, S(11), GdiFarbe(farbeRgb, 34));
+    Text(g, text, m_schrift.badge.get(), farbeRgb, r, false, StringAlignmentCenter);
+    return b;
+}
+
+void MainWindow::Schalter(Graphics& g, float x, float y, bool an, Aktion a, uint64_t id) {
+    RectF r(x, y, S(44), S(24));
+    bool hover = Hover(r);
+    uint32_t spur = an ? farbe::Akzent : farbe::Rahmen;
+    if (hover) spur = Mischen(spur, 0xFFFFFF, 0.12f);
+    RundFuellen(g, r, S(12), GdiFarbe(spur));
+    float d = S(18);
+    float kx = an ? r.GetRight() - d - S(3) : r.X + S(3);
+    SolidBrush knauf(GdiFarbe(an ? farbe::Hintergrund : farbe::TextGedimmt));
+    g.FillEllipse(&knauf, kx, r.Y + S(3), d, d);
+    BereichMerken(r, a, id);
+}
+
+// ===========================================================================
+// Zeichnen
+// ===========================================================================
+void MainWindow::Zeichnen(HDC hdc) {
+    RECT rc;
+    GetClientRect(m_hwnd, &rc);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
+    HGDIOBJ alt = SelectObject(mem, bmp);
+    {
+        Graphics g(mem);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
+        g.Clear(GdiFarbe(farbe::Hintergrund));
+
+        m_bereiche.clear();
+        m_daumen = RectF();
+        m_listeGeclippt = false;
+
+        float fw = static_cast<float>(w), fh = static_cast<float>(h);
+        KopfzeileZeichnen(g, fw);
+        switch (m_tab) {
+        case 0: AlarmLogZeichnen(g, fw, fh); break;
+        case 1: NetzwerkZeichnen(g, fw, fh); break;
+        default: EinstellungenZeichnen(g, fw, fh); break;
+        }
+        ScrollleisteZeichnen(g);
+    }
+    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, alt);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+
+    // Hover-Index nach dem Neuaufbau der Klickbereiche aktualisieren
+    m_hoverIndex = AktuellerBereich(m_maus);
+}
+
+void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
+    const float kopf = S(68);
+    SolidBrush kopfHg(GdiFarbe(Mischen(farbe::Hintergrund, farbe::Karte, 0.45f)));
+    g.FillRectangle(&kopfHg, 0.0f, 0.0f, breite, kopf);
+    Pen linie(GdiFarbe(farbe::Rahmen), S(1));
+    g.DrawLine(&linie, 0.0f, kopf, breite, kopf);
+
+    // Logo + Titel
+    HundZeichnen(g, RectF(S(20), S(12), S(44), S(44)), m_zustand, false);
+    Text(g, L"Duncan's Watchdog", m_schrift.titel.get(), farbe::Text, RectF(S(74), S(13), S(260), S(24)));
+    Text(g, L"v" WATCHDOG_VERSION L"  ·  100 % lokal  ·  ohne Telemetrie", m_schrift.klein.get(), farbe::TextGedimmt,
+         RectF(S(74), S(37), S(300), S(18)));
+
+    // Tabs oben rechts
+    float x = breite - S(20);
+    for (int i = 2; i >= 0; --i) {
+        std::wstring name = kTabNamen[i];
+        float tb = TextBreite(g, name, m_schrift.fett.get()) + S(32);
+
+        // Zähler offener Alarme/Warnungen am Alarm-Log-Tab
+        size_t offen = 0;
+        if (i == 0)
+            for (const auto& e : m_ereignisse)
+                if (!e.vertraut && e.schwere != Schwere::Info) ++offen;
+        std::wstring zaehler = offen ? std::to_wstring(std::min<size_t>(offen, 999)) : L"";
+        float zb = offen ? TextBreite(g, zaehler, m_schrift.badge.get()) + S(14) : 0;
+        if (offen) tb += zb + S(8);
+
+        x -= tb;
+        RectF r(x, S(16), tb, S(36));
+        bool aktiv = m_tab == i;
+        bool hover = Hover(r);
+        if (aktiv) RundFuellen(g, r, S(9), GdiFarbe(farbe::Karte));
+        else if (hover) RundFuellen(g, r, S(9), GdiFarbe(farbe::Karte, 150));
+        uint32_t tf = aktiv ? farbe::Akzent : (hover ? farbe::Text : farbe::TextGedimmt);
+        Text(g, name, m_schrift.fett.get(), tf, RectF(r.X + S(16), r.Y, tb - S(32) - (offen ? zb + S(8) : 0), r.Height));
+        if (offen) {
+            uint32_t zf = farbe::Warnung;
+            for (const auto& e : m_ereignisse)
+                if (!e.vertraut && e.schwere == Schwere::Alarm) { zf = farbe::Alarm; break; }
+            RectF zr(r.GetRight() - S(16) - zb, r.Y + S(8), zb, S(20));
+            RundFuellen(g, zr, S(10), GdiFarbe(zf));
+            Text(g, zaehler, m_schrift.badge.get(), farbe::Hintergrund, zr, false, StringAlignmentCenter);
+        }
+        if (aktiv) {
+            SolidBrush strich(GdiFarbe(farbe::Akzent));
+            g.FillRectangle(&strich, r.X + S(16), r.GetBottom() - S(3), tb - S(32), S(2));
+        }
+        BereichMerken(r, Aktion::Tab, static_cast<uint64_t>(i));
+        x -= S(6);
+    }
+}
+
+void MainWindow::ScrollleisteZeichnen(Graphics& g) {
+    float sicht = m_listenRect.Height;
+    if (m_inhaltHoehe <= sicht + 0.5f || sicht <= 0) return;
+    float maxScroll = m_inhaltHoehe - sicht;
+    m_scroll[m_tab] = std::clamp(m_scroll[m_tab], 0.0f, maxScroll);
+    float dh = std::max(S(36), sicht * sicht / m_inhaltHoehe);
+    float dy = m_listenRect.Y + (sicht - dh) * (m_scroll[m_tab] / maxScroll);
+    RectF spur(m_listenRect.GetRight() - S(6), m_listenRect.Y, S(6), sicht);
+    RundFuellen(g, spur, S(3), GdiFarbe(farbe::Karte));
+    m_daumen = RectF(spur.X - S(4), dy, S(14), dh); // etwas breiter greifbar
+    bool hover = Hover(m_daumen) || m_daumenZiehen;
+    RundFuellen(g, RectF(spur.X, dy, S(6), dh), S(3), GdiFarbe(hover ? farbe::TextGedimmt : farbe::Rahmen));
+}
+
+// ---------------------------------------------------------------------------
+// Tab 1: Alarm-Log
+// ---------------------------------------------------------------------------
+void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24);
+    const float kopf = S(68);
+
+    // --- Status-Karte ----------------------------------------------------------
+    RectF karte(rand, kopf + S(18), breite - 2 * rand, S(158));
+    const uint32_t zf = ZustandsFarbe(m_zustand);
+    RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+    {
+        // Leichter Farbschein der aktuellen Stimmung hinter dem Emblem
+        GraphicsPath schein;
+        schein.AddEllipse(karte.X - S(30), karte.Y - S(40), S(240), S(240));
+        PathGradientBrush pg(&schein);
+        pg.SetCenterColor(GdiFarbe(zf, 46));
+        Color aussen = GdiFarbe(zf, 0);
+        INT anzahl = 1;
+        pg.SetSurroundColors(&aussen, &anzahl);
+        GraphicsPath kartePfad;
+        RundPfad(kartePfad, karte, S(14));
+        Region clip(&kartePfad);
+        g.SetClip(&clip);
+        g.FillPath(&pg, &schein);
+        g.ResetClip();
+    }
+    RundRahmen(g, karte, S(14), GdiFarbe(zf, 90), S(1.2f));
+
+    HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_zustand, true);
+
+    // Knöpfe rechts
+    float knopfRechts = karte.GetRight() - S(22);
+    bool pausiert = m_engine.IstPausiert();
+    float l1 = Knopf(g, knopfRechts, karte.Y + S(44), pausiert ? L"Überwachung fortsetzen" : L"Überwachung pausieren",
+                     Primaer, Aktion::PauseUmschalten);
+    float l2 = Knopf(g, knopfRechts, karte.Y + S(84), L"Log leeren", Sekundaer, Aktion::Leeren);
+    float textRechts = std::min(l1, l2) - S(20);
+
+    float tx = karte.X + S(172);
+    float tb = std::max(S(100), textRechts - tx);
+    Text(g, L"STATUS DES WACHHUNDS", m_schrift.badge.get(), farbe::TextGedimmt, RectF(tx, karte.Y + S(18), tb, S(18)));
+    Text(g, ZustandsTitel(m_zustand), m_schrift.zustand.get(), zf, RectF(tx, karte.Y + S(38), tb, S(40)));
+    Text(g, ZustandsText(m_zustand), m_schrift.normalText.get(), farbe::Text, RectF(tx, karte.Y + S(80), tb, S(22)));
+
+    size_t alarme = 0, warnungen = 0;
+    for (const auto& e : m_ereignisse) {
+        if (e.vertraut) continue;
+        if (e.schwere == Schwere::Alarm) ++alarme;
+        else if (e.schwere == Schwere::Warnung) ++warnungen;
+    }
+    float cx = tx;
+    float cy = karte.Y + S(114);
+    cx += Abzeichen(g, cx, cy, std::to_wstring(m_ereignisseGesamt) + (m_ereignisseGesamt == 1 ? L" Ereignis" : L" Ereignisse"),
+                    farbe::Akzent) + S(8);
+    cx += Abzeichen(g, cx, cy, std::to_wstring(alarme) + (alarme == 1 ? L" Alarm" : L" Alarme"), farbe::Alarm) + S(8);
+    Abzeichen(g, cx, cy, std::to_wstring(warnungen) + (warnungen == 1 ? L" Warnung" : L" Warnungen"), farbe::Warnung);
+
+    // --- Liste der Funde --------------------------------------------------------
+    float ly = karte.GetBottom() + S(22);
+    Text(g, L"Funde", m_schrift.ueberschrift.get(), farbe::Text, RectF(rand, ly, S(200), S(24)));
+    Text(g, L"Neueste zuerst  ·  vollständiges Protokoll in data\\watchdog.log", m_schrift.klein.get(), farbe::TextGedimmt,
+         RectF(rand + S(70), ly + S(1), breite - 2 * rand - S(70), S(24)), false, StringAlignmentFar);
+
+    m_listenRect = RectF(rand, ly + S(36), breite - 2 * rand, std::max(S(40), hoehe - (ly + S(36)) - S(18)));
+
+    const float kh = S(122), abstand = S(10);
+    m_inhaltHoehe = static_cast<float>(m_ereignisse.size()) * (kh + abstand);
+
+    if (m_ereignisse.empty()) {
+        RectF leer(m_listenRect.X, m_listenRect.Y, m_listenRect.Width, S(140));
+        RundFuellen(g, leer, S(12), GdiFarbe(farbe::Karte, 120));
+        HundZeichnen(g, RectF(leer.X + leer.Width / 2 - S(26), leer.Y + S(22), S(52), S(52)),
+                     m_engine.IstPausiert() ? HundZustand::Schlafend : HundZustand::Wachsam, false);
+        Text(g, m_engine.IstPausiert() ? L"Die Überwachung ist pausiert." : L"Keine Funde – der Wachhund hält Wache.",
+             m_schrift.fett.get(), farbe::Text, RectF(leer.X, leer.Y + S(84), leer.Width, S(22)), false, StringAlignmentCenter);
+        Text(g, L"Neue Autostart-Einträge, verdächtige Prozesse und unsignierte Netzwerkverbindungen erscheinen hier.",
+             m_schrift.klein.get(), farbe::TextGedimmt, RectF(leer.X + S(20), leer.Y + S(108), leer.Width - S(40), S(20)),
+             false, StringAlignmentCenter);
+        return;
+    }
+
+    m_scroll[0] = std::clamp(m_scroll[0], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+    size_t erster = static_cast<size_t>(m_scroll[0] / (kh + abstand));
+    for (size_t i = erster; i < m_ereignisse.size(); ++i) {
+        float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[0];
+        if (y > m_listenRect.GetBottom()) break;
+        EreignisKarteZeichnen(g, m_ereignisse[i], RectF(m_listenRect.X, y, m_listenRect.Width - S(16), kh));
+    }
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const RectF& karte) {
+    const uint32_t sf = SchwereFarbe(e);
+    RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));
+    RundRahmen(g, karte, S(10), GdiFarbe(e.schwere == Schwere::Alarm && !e.vertraut ? Mischen(farbe::Rahmen, farbe::Alarm, 0.35f)
+                                                                                      : farbe::Rahmen),
+               S(1));
+    RundFuellen(g, RectF(karte.X, karte.Y + S(14), S(4), karte.Height - S(28)), S(2), GdiFarbe(sf));
+
+    const float x0 = karte.X + S(20);
+    const float rechts = karte.GetRight() - S(16);
+    const float zeile1 = karte.Y + S(14);
+
+    // Aktions-Knöpfe (rechts oben)
+    float knopfLinks = rechts;
+    if (e.pid && e.kategorie != Kategorie::Autostart && m_engine.ProzessLaeuft(e.pid))
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
+    if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
+    if (!e.pfad.empty())
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, e.id, 0, e.pfad) - S(8);
+
+    // Zeitstempel + Abzeichen (links oben), nur so viele wie Platz haben
+    float x = x0;
+    std::wstring zeit = Zeitstempel(e.zeit);
+    float zb = TextBreite(g, zeit, m_schrift.klein.get());
+    Text(g, zeit, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, zeile1, zb + S(2), S(22)));
+    x += zb + S(12);
+
+    auto abzeichenWennPlatz = [&](const std::wstring& t, uint32_t c) {
+        float b = TextBreite(g, t, m_schrift.badge.get()) + S(18);
+        if (x + b > knopfLinks - S(4)) return;
+        x += Abzeichen(g, x, zeile1, t, c) + S(6);
+    };
+    abzeichenWennPlatz(KategorieText(e.kategorie), KategorieFarbe(e.kategorie));
+    if (e.schwere == Schwere::Alarm && !e.vertraut) abzeichenWennPlatz(L"Alarm", farbe::Alarm);
+    if (e.vertraut) abzeichenWennPlatz(L"Vertraut", farbe::Sicher);
+    if (!e.pfad.empty() && e.kategorie != Kategorie::System && e.schwere != Schwere::Info)
+        abzeichenWennPlatz(SignaturAbzeichen(e.signatur), SignaturFarbe(e.signatur));
+
+    // Titel, Pfad, Details
+    const float tb = rechts - x0;
+    Text(g, e.titel, m_schrift.fett.get(), farbe::Text, RectF(x0, karte.Y + S(46), tb, S(22)));
+    float y = karte.Y + S(72);
+    if (!e.pfad.empty()) {
+        Text(g, e.pfad, m_schrift.klein.get(), Mischen(farbe::Text, farbe::TextGedimmt, 0.45f), RectF(x0, y, tb, S(18)), true);
+        y += S(22);
+    }
+    if (!e.detail.empty())
+        Text(g, e.detail, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, tb, S(18)));
+}
+
+// ---------------------------------------------------------------------------
+// Tab 2: Netzwerk-Monitor
+// ---------------------------------------------------------------------------
+void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24);
+    const float kopf = S(68);
+
+    size_t verbindungen = 0, auffaellig = 0;
+    for (const auto& p : m_netz) {
+        verbindungen += p.verbindungen.size();
+        if (p.IstAuffaellig()) ++auffaellig;
+    }
+
+    Text(g, L"Programme mit Internetverbindungen", m_schrift.ueberschrift.get(), farbe::Text,
+         RectF(rand, kopf + S(18), breite - 2 * rand, S(26)));
+
+    std::wstring unter;
+    uint32_t unterFarbe = farbe::TextGedimmt;
+    if (m_engine.IstPausiert()) {
+        unter = L"Die Überwachung ist pausiert – die Liste wird nicht aktualisiert.";
+        unterFarbe = farbe::Schlafend;
+    } else if (!m_engine.SensorAktiv(Sensor::Netzwerk)) {
+        unter = L"Der Netzwerk-Wächter ist ausgeschaltet (Tab „Sensoren & Whitelist“).";
+        unterFarbe = farbe::Warnung;
+    } else {
+        unter = std::to_wstring(m_netz.size()) + (m_netz.size() == 1 ? L" Programm" : L" Programme") + L"  ·  " +
+                std::to_wstring(verbindungen) + L" ausgehende Verbindungen  ·  " + std::to_wstring(auffaellig) +
+                L" ohne Signatur  ·  Stand " + (m_netzZeit.wYear ? ZeitText(m_netzZeit, false) : std::wstring(L"–"));
+    }
+    Text(g, unter, m_schrift.klein.get(), unterFarbe, RectF(rand, kopf + S(46), breite - 2 * rand, S(20)));
+
+    m_listenRect = RectF(rand, kopf + S(80), breite - 2 * rand, std::max(S(40), hoehe - kopf - S(80) - S(18)));
+    const float kh = S(116), abstand = S(10);
+    m_inhaltHoehe = static_cast<float>(m_netz.size()) * (kh + abstand);
+
+    if (m_netz.empty()) {
+        RectF leer(m_listenRect.X, m_listenRect.Y, m_listenRect.Width, S(96));
+        RundFuellen(g, leer, S(12), GdiFarbe(farbe::Karte, 120));
+        Text(g, L"Keine ausgehenden Internetverbindungen gefunden.", m_schrift.fett.get(), farbe::Text,
+             RectF(leer.X, leer.Y + S(24), leer.Width, S(22)), false, StringAlignmentCenter);
+        Text(g, L"Verbindungen zu 127.0.0.1 und ins lokale Netz werden bewusst ausgeblendet.", m_schrift.klein.get(),
+             farbe::TextGedimmt, RectF(leer.X, leer.Y + S(52), leer.Width, S(20)), false, StringAlignmentCenter);
+        return;
+    }
+
+    m_scroll[1] = std::clamp(m_scroll[1], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+    size_t erster = static_cast<size_t>(m_scroll[1] / (kh + abstand));
+    for (size_t i = erster; i < m_netz.size(); ++i) {
+        float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[1];
+        if (y > m_listenRect.GetBottom()) break;
+        const NetzProzess& p = m_netz[i];
+        RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
+        bool auff = p.IstAuffaellig();
+        uint32_t streifen = p.vertraut ? farbe::Sicher
+                          : auff ? farbe::Warnung
+                          : p.signatur.IstSigniert() ? farbe::Akzent : farbe::Schlafend;
+
+        RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));
+        RundRahmen(g, karte, S(10), GdiFarbe(auff ? Mischen(farbe::Rahmen, farbe::Warnung, 0.35f) : farbe::Rahmen), S(1));
+        RundFuellen(g, RectF(karte.X, karte.Y + S(14), S(4), karte.Height - S(28)), S(2), GdiFarbe(streifen));
+
+        const float x0 = karte.X + S(20);
+        const float rechts = karte.GetRight() - S(16);
+        const float zeile1 = karte.Y + S(14);
+
+        float knopfLinks = rechts;
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Beenden", Gefahr, Aktion::ProzessBeenden, 0, p.pid, p.pfad) - S(8);
+        if (!p.vertraut && !p.pfad.empty())
+            knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen", Erfolg, Aktion::Vertrauen, 0, 0, p.pfad) - S(8);
+        if (!p.pfad.empty())
+            knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, 0, 0, p.pfad) - S(8);
+
+        float x = x0;
+        float nb = std::min(TextBreite(g, p.name, m_schrift.fett.get()) + S(2), std::max(S(60), knopfLinks - x0 - S(260)));
+        Text(g, p.name, m_schrift.fett.get(), farbe::Text, RectF(x, zeile1, nb, S(22)));
+        x += nb + S(8);
+        std::wstring pidText = L"PID " + std::to_wstring(p.pid);
+        float pb = TextBreite(g, pidText, m_schrift.klein.get());
+        Text(g, pidText, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x, zeile1, pb + S(2), S(22)));
+        x += pb + S(12);
+        auto abzeichenWennPlatz = [&](const std::wstring& t, uint32_t c) {
+            float b = TextBreite(g, t, m_schrift.badge.get()) + S(18);
+            if (x + b > knopfLinks - S(4)) return;
+            x += Abzeichen(g, x, zeile1, t, c) + S(6);
+        };
+        if (p.vertraut) abzeichenWennPlatz(L"Vertraut", farbe::Sicher);
+        abzeichenWennPlatz(SignaturAbzeichen(p.signatur), SignaturFarbe(p.signatur));
+
+        Text(g, p.pfad.empty() ? std::wstring(L"Pfad nicht lesbar (geschützter Prozess)") : p.pfad, m_schrift.klein.get(),
+             Mischen(farbe::Text, farbe::TextGedimmt, 0.45f), RectF(x0, karte.Y + S(46), rechts - x0, S(18)), true);
+
+        // Verbindungen als Chips (gleiche Ziele zusammengefasst, z. B. "1.2.3.4:443 ×2")
+        std::vector<std::pair<std::wstring, int>> ziele;
+        for (const auto& v : p.verbindungen) {
+            std::wstring t = v.zielIp + L":" + std::to_wstring(v.zielPort);
+            auto it = std::find_if(ziele.begin(), ziele.end(), [&](const auto& z) { return z.first == t; });
+            if (it != ziele.end()) ++it->second;
+            else ziele.emplace_back(t, 1);
+        }
+        float cx = x0;
+        float cy = karte.Y + S(76);
+        size_t gezeigt = 0;
+        for (const auto& [ziel, anzahl] : ziele) {
+            std::wstring t = anzahl > 1 ? ziel + L"  ×" + std::to_wstring(anzahl) : ziel;
+            float b = TextBreite(g, t, m_schrift.badge.get()) + S(18);
+            float reserve = gezeigt + 1 < ziele.size() ? S(96) : 0;
+            if (cx + b + reserve > rechts) break;
+            cx += Abzeichen(g, cx, cy, t, farbe::TextGedimmt) + S(6);
+            ++gezeigt;
+        }
+        if (gezeigt < ziele.size())
+            Abzeichen(g, cx, cy, L"+" + std::to_wstring(ziele.size() - gezeigt) + L" weitere", farbe::Akzent);
+    }
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+// ---------------------------------------------------------------------------
+// Tab 3: Sensoren & Whitelist
+// ---------------------------------------------------------------------------
+void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24);
+    const float kopf = S(68);
+    m_listenRect = RectF(rand, kopf + S(1), breite - 2 * rand, hoehe - kopf - S(1));
+    m_scroll[2] = std::clamp(m_scroll[2], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+
+    const float b = m_listenRect.Width - S(16);
+    const float x0 = m_listenRect.X;
+    float y = m_listenRect.Y + S(18) - m_scroll[2];
+    const Einstellungen e = m_whitelist.HoleEinstellungen();
+
+    struct Zeile { const wchar_t* titel; const wchar_t* text; bool an; Aktion a; uint64_t id; };
+    auto zeilenKarte = [&](const Zeile* zeilen, size_t n) {
+        const float zh = S(70);
+        RectF karte(x0, y, b, zh * static_cast<float>(n));
+        RundFuellen(g, karte, S(12), GdiFarbe(farbe::Karte));
+        Pen trenner(GdiFarbe(farbe::Rahmen), S(1));
+        for (size_t i = 0; i < n; ++i) {
+            float zy = y + zh * static_cast<float>(i);
+            if (i > 0) g.DrawLine(&trenner, x0 + S(20), zy, karte.GetRight() - S(20), zy);
+            float tb = b - S(110);
+            Text(g, zeilen[i].titel, m_schrift.fett.get(), farbe::Text, RectF(x0 + S(20), zy + S(13), tb, S(22)));
+            Text(g, zeilen[i].text, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0 + S(20), zy + S(37), tb, S(20)));
+            Schalter(g, karte.GetRight() - S(20) - S(44), zy + (zh - S(24)) / 2, zeilen[i].an, zeilen[i].a, zeilen[i].id);
+        }
+        y += karte.Height;
+    };
+
+    // --- Sensoren ---------------------------------------------------------------
+    Text(g, L"Sensoren", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b, S(24)));
+    if (e.pausiert)
+        Text(g, L"Gesamte Überwachung ist pausiert", m_schrift.badge.get(), farbe::Schlafend, RectF(x0, y, b, S(24)), false,
+             StringAlignmentFar);
+    y += S(34);
+    const Zeile sensoren[] = {
+        {L"Revier- & Autostart-Wächter",
+         L"Überwacht die Run-Schlüssel in HKCU/HKLM und die Autostart-Ordner in Echtzeit.", e.autostartWaechter,
+         Aktion::SensorUmschalten, 0},
+        {L"Prozess- & Signatur-Spürhund",
+         L"Prüft jeden neuen Prozess auf kritische Startorte (Temp, Downloads, AppData) und digitale Signatur.",
+         e.prozessSpuerhund, Aktion::SensorUmschalten, 1},
+        {L"Netzwerk-Wächter", L"Ordnet ausgehende Internetverbindungen Programmen zu und hebt unsignierte hervor.",
+         e.netzwerkWaechter, Aktion::SensorUmschalten, 2},
+    };
+    zeilenKarte(sensoren, 3);
+
+    // --- Programm ---------------------------------------------------------------
+    y += S(28);
+    Text(g, L"Programm", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b, S(24)));
+    y += S(34);
+    const Zeile optionen[] = {
+        {L"Mit Windows starten", L"Startet den Wachhund nach der Anmeldung unauffällig im System-Tray.", e.mitWindowsStarten,
+         Aktion::OptionUmschalten, 0},
+        {L"Benachrichtigungen bei Alarm", L"Zeigt eine Windows-Benachrichtigung, wenn der Wachhund bellt.",
+         e.benachrichtigungen, Aktion::OptionUmschalten, 1},
+    };
+    zeilenKarte(optionen, 2);
+
+    // --- Rudel-Whitelist ----------------------------------------------------------
+    y += S(28);
+    Text(g, L"Rudel-Whitelist", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
+    float kr = Knopf(g, x0 + b, y, L"Programm hinzufügen", Sekundaer, Aktion::ProgrammHinzufuegen) - S(8);
+    Knopf(g, kr, y, L"Ordner hinzufügen", Primaer, Aktion::OrdnerHinzufuegen);
+    y += S(36);
+    Text(g, L"Programme in diesen Ordnern und diese Programme lässt der Wachhund stillschweigend passieren. "
+            L"Windows-Systempfade sind immer vertraut.",
+         m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, b, S(20)));
+    y += S(30);
+
+    auto ordner = m_whitelist.Ordner();
+    auto programme = m_whitelist.Programme();
+    const float zh = S(52);
+    size_t n = ordner.size() + programme.size();
+    RectF liste(x0, y, b, n ? zh * static_cast<float>(n) : S(64));
+    RundFuellen(g, liste, S(12), GdiFarbe(farbe::Karte));
+    if (n == 0) {
+        Text(g, L"Noch keine vertrauenswürdigen Einträge. Nutze „Vertrauen“ an einem Fund oder füge oben Ordner hinzu.",
+             m_schrift.normalText.get(), farbe::TextGedimmt, RectF(x0 + S(20), y, b - S(40), S(64)));
+    } else {
+        Pen trenner(GdiFarbe(farbe::Rahmen), S(1));
+        size_t i = 0;
+        auto eintrag = [&](const std::wstring& pfad, bool istOrdner) {
+            float zy = y + zh * static_cast<float>(i);
+            if (i > 0) g.DrawLine(&trenner, x0 + S(20), zy, x0 + b - S(20), zy);
+            float ax = x0 + S(20);
+            float ab = Abzeichen(g, ax, zy + (zh - S(22)) / 2, istOrdner ? L"Ordner" : L"Programm",
+                                 istOrdner ? farbe::Akzent : farbe::Sicher);
+            float kl = Knopf(g, x0 + b - S(20), zy + (zh - S(28)) / 2, L"Entfernen", Gefahr, Aktion::WhitelistEntfernen, 0, 0, pfad);
+            float tx = ax + std::max(ab, S(84)) + S(12);
+            Text(g, pfad, m_schrift.normalText.get(), farbe::Text, RectF(tx, zy, kl - S(12) - tx, zh), true);
+            ++i;
+        };
+        for (const auto& o : ordner) eintrag(o, true);
+        for (const auto& p : programme) eintrag(p, false);
+    }
+    y += liste.Height;
+
+    // --- Datenspeicher ------------------------------------------------------------
+    y += S(28);
+    Text(g, L"Datenspeicher", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
+    Knopf(g, x0 + b, y, L"Datenordner öffnen", Sekundaer, Aktion::DatenordnerOeffnen);
+    y += S(36);
+    Text(g, L"Alle Einstellungen, die Whitelist und das Log liegen portabel in: " + DatenOrdner(), m_schrift.klein.get(),
+         farbe::TextGedimmt, RectF(x0, y, b, S(20)), true);
+    y += S(40);
+
+    m_inhaltHoehe = y + m_scroll[2] - m_listenRect.Y;
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+// ===========================================================================
+// Logik
+// ===========================================================================
+void MainWindow::Klicken(const Klickbereich& b) {
+    switch (b.aktion) {
+    case Aktion::Tab:
+        m_tab = static_cast<int>(b.id);
+        if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
+        break;
+    case Aktion::PauseUmschalten:
+        PauseSetzen(!m_engine.IstPausiert());
+        break;
+    case Aktion::Leeren:
+        m_ereignisse.clear();
+        m_ereignisseGesamt = 0;
+        m_scroll[0] = 0;
+        m_engine.GemeldeteZuruecksetzen();
+        ZustandAktualisieren();
+        log::Info(L"Alarm-Log geleert.");
+        break;
+    case Aktion::OrdnerOeffnen:
+        ImExplorerZeigen(b.text);
+        break;
+    case Aktion::Vertrauen:
+        VertrauenHinzufuegen(b.text);
+        break;
+    case Aktion::ProzessBeenden:
+        ProzessBeendenFragen(b.pid, b.text);
+        break;
+    case Aktion::SensorUmschalten: {
+        Einstellungen e = m_whitelist.HoleEinstellungen();
+        bool* wert = b.id == 0 ? &e.autostartWaechter : b.id == 1 ? &e.prozessSpuerhund : &e.netzwerkWaechter;
+        *wert = !*wert;
+        m_whitelist.SetzeEinstellungen(e);
+        m_engine.SetzeSensor(static_cast<Sensor>(b.id), *wert);
+        break;
+    }
+    case Aktion::OptionUmschalten: {
+        Einstellungen e = m_whitelist.HoleEinstellungen();
+        if (b.id == 0) {
+            if (!WhitelistManager::MitWindowsStartenAnwenden(!e.mitWindowsStarten))
+                MessageBoxW(m_hwnd, L"Der Autostart-Eintrag konnte nicht geändert werden.", L"Duncan's Watchdog", MB_ICONWARNING);
+            e.mitWindowsStarten = WhitelistManager::MitWindowsStartenAktiv();
+        } else {
+            e.benachrichtigungen = !e.benachrichtigungen;
+        }
+        m_whitelist.SetzeEinstellungen(e);
+        break;
+    }
+    case Aktion::OrdnerHinzufuegen: {
+        std::wstring o = DialogAuswahl(m_hwnd, true);
+        if (!o.empty() && m_whitelist.OrdnerHinzufuegen(o)) VertrauenHinzufuegen({});
+        break;
+    }
+    case Aktion::ProgrammHinzufuegen: {
+        std::wstring p = DialogAuswahl(m_hwnd, false);
+        if (!p.empty()) VertrauenHinzufuegen(p);
+        break;
+    }
+    case Aktion::WhitelistEntfernen:
+        if (m_whitelist.Entfernen(b.text)) {
+            for (auto& e : m_ereignisse)
+                if (!e.pfad.empty()) e.vertraut = m_whitelist.IstVertraut(e.pfad);
+            m_engine.NetzwerkJetztAktualisieren();
+            ZustandAktualisieren();
+        }
+        break;
+    case Aktion::DatenordnerOeffnen:
+        ShellExecuteW(m_hwnd, L"open", DatenOrdner().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    default:
+        break;
+    }
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
+    if (!pfad.empty()) m_whitelist.ProgrammHinzufuegen(pfad);
+    // Alle passenden Funde als vertraut markieren – sie zählen nicht mehr zur Stimmung
+    for (auto& e : m_ereignisse)
+        if (!e.pfad.empty() && m_whitelist.IstVertraut(e.pfad)) e.vertraut = true;
+    m_engine.NetzwerkJetztAktualisieren();
+    ZustandAktualisieren();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::ProzessBeendenFragen(DWORD pid, const std::wstring& pfad) {
+    std::wstring frage = L"Soll der Prozess „" + (pfad.empty() ? L"PID " + std::to_wstring(pid) : DateiName(pfad)) +
+                         L"“ (PID " + std::to_wstring(pid) + L") wirklich beendet werden?\n\n" + pfad +
+                         L"\n\nNicht gespeicherte Daten dieses Programms gehen verloren.";
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Prozess beenden", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    std::wstring fehler;
+    if (!WatchdogEngine::ProzessBeenden(pid, pfad, fehler))
+        MessageBoxW(m_hwnd, fehler.c_str(), L"Prozess beenden", MB_ICONERROR);
+    m_engine.NetzwerkJetztAktualisieren();
+}
+
+void MainWindow::PauseSetzen(bool pausiert) {
+    m_engine.SetzePausiert(pausiert);
+    Einstellungen e = m_whitelist.HoleEinstellungen();
+    e.pausiert = pausiert;
+    m_whitelist.SetzeEinstellungen(e);
+    ZustandAktualisieren();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::EreignisseAbholen() {
+    auto neu = m_engine.NeueEreignisseHolen();
+    if (neu.empty()) return;
+
+    size_t neueAlarme = 0;
+    for (auto& e : neu) {
+        ++m_ereignisseGesamt;
+        if (e.schwere == Schwere::Alarm) ++neueAlarme;
+        m_ereignisse.push_front(std::move(e));
+    }
+    while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
+
+    // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
+    if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(122) + S(10));
+
+    if (neueAlarme > 0 && m_whitelist.HoleEinstellungen().benachrichtigungen) {
+        // Den neuesten Alarm suchen (liegt vorne in der Liste)
+        const Ereignis* erster = nullptr;
+        for (const auto& e : m_ereignisse)
+            if (e.schwere == Schwere::Alarm) { erster = &e; break; }
+        if (erster) {
+            std::wstring titel = neueAlarme == 1 ? std::wstring(L"Alarm! ") + KategorieText(erster->kategorie)
+                                                 : std::to_wstring(neueAlarme) + L" neue Alarme";
+            std::wstring text = erster->titel;
+            if (!erster->pfad.empty()) text += L"\n" + erster->pfad;
+            Benachrichtigen(titel, text, true);
+        }
+    }
+    ZustandAktualisieren();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+HundZustand MainWindow::ZustandBerechnen() const {
+    if (m_engine.IstPausiert()) return HundZustand::Schlafend;
+    bool warnung = false;
+    for (const auto& e : m_ereignisse) {
+        if (e.vertraut) continue;
+        if (e.schwere == Schwere::Alarm) return HundZustand::Alarm;
+        if (e.schwere == Schwere::Warnung) warnung = true;
+    }
+    return warnung ? HundZustand::Aufmerksam : HundZustand::Wachsam;
+}
+
+void MainWindow::ZustandAktualisieren() {
+    m_zustand = ZustandBerechnen();
+    int i = static_cast<int>(m_zustand);
+    SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_trayIcons[i]));
+    SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_grosseIcons[i]));
+    TrayAktualisieren();
+}
+
+void MainWindow::Zeigen(int tab) {
+    if (tab >= 0) {
+        m_tab = tab;
+        if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
+    }
+    if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+    else ShowWindow(m_hwnd, SW_SHOW);
+    SetForegroundWindow(m_hwnd);
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::Beenden() {
+    if (m_beendet) return;
+    m_beendet = true;
+    m_engine.Stoppen();
+    if (m_nid.hWnd) {
+        Shell_NotifyIconW(NIM_DELETE, &m_nid);
+        m_nid.hWnd = nullptr;
+    }
+    DestroyWindow(m_hwnd);
+}
+
+// ===========================================================================
+// System-Tray
+// ===========================================================================
+void MainWindow::TrayHinzufuegen() {
+    m_nid = {};
+    m_nid.cbSize = sizeof(m_nid);
+    m_nid.hWnd = m_hwnd;
+    m_nid.uID = 1;
+    m_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    m_nid.uCallbackMessage = WM_APP_TRAY;
+    m_nid.hIcon = m_trayIcons[static_cast<int>(m_zustand)];
+    wcsncpy_s(m_nid.szTip, L"Duncan's Watchdog", _TRUNCATE);
+    Shell_NotifyIconW(NIM_ADD, &m_nid);
+    m_nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &m_nid);
+    TrayAktualisieren();
+}
+
+void MainWindow::TrayAktualisieren() {
+    if (!m_nid.hWnd) return;
+    m_nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    m_nid.hIcon = m_trayIcons[static_cast<int>(m_zustand)];
+    std::wstring tip = std::wstring(L"Duncan's Watchdog\n") + ZustandsText(m_zustand);
+    wcsncpy_s(m_nid.szTip, tip.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &m_nid);
+}
+
+void MainWindow::TrayMenue() {
+    HMENU menue = CreatePopupMenu();
+    AppendMenuW(menue, MF_STRING, kMenueOeffnen, L"Wachhund öffnen");
+    AppendMenuW(menue, MF_STRING, kMenuePause, m_engine.IstPausiert() ? L"Überwachung fortsetzen" : L"Überwachung pausieren");
+    AppendMenuW(menue, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menue, MF_STRING, kMenueBeenden, L"Beenden");
+    SetMenuDefaultItem(menue, kMenueOeffnen, FALSE);
+
+    POINT p;
+    GetCursorPos(&p);
+    SetForegroundWindow(m_hwnd); // nötig, damit das Menü beim Wegklicken schließt
+    UINT flags = TPM_RIGHTBUTTON | (GetSystemMetrics(SM_MENUDROPALIGNMENT) ? TPM_RIGHTALIGN : TPM_LEFTALIGN);
+    TrackPopupMenuEx(menue, flags, p.x, p.y, m_hwnd, nullptr);
+    PostMessageW(m_hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menue);
+}
+
+void MainWindow::Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm) {
+    if (!m_nid.hWnd) return;
+    if (!m_whitelist.HoleEinstellungen().benachrichtigungen) return;
+    NOTIFYICONDATAW n = m_nid;
+    n.uFlags = NIF_INFO;
+    wcsncpy_s(n.szInfoTitle, titel.c_str(), _TRUNCATE);
+    wcsncpy_s(n.szInfo, text.c_str(), _TRUNCATE);
+    n.dwInfoFlags = NIIF_RESPECT_QUIET_TIME;
+    if (alarm && m_ballonIcon) {
+        n.dwInfoFlags |= NIIF_USER | NIIF_LARGE_ICON;
+        n.hBalloonIcon = m_ballonIcon;
+    } else {
+        n.dwInfoFlags |= NIIF_INFO | NIIF_NOSOUND;
+    }
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+
+} // namespace wd

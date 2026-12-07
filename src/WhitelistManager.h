@@ -1,0 +1,62 @@
+// WhitelistManager.h – "Rudel-Whitelist" (vertrauenswürdige Ordner/Programme) und Einstellungen.
+// Beides wird portabel als JSON in ./data/ gespeichert:
+//   data/whitelist.json  – vertrauenswürdige Ordner und Programme
+//   data/settings.json   – Sensor-Schalter und Programm-Optionen
+#pragma once
+
+#include <string>
+#include <vector>
+#include <shared_mutex>
+
+namespace wd {
+
+struct Einstellungen {
+    bool autostartWaechter  = true;  // Revier- & Autostart-Wächter
+    bool prozessSpuerhund   = true;  // Prozess- & Signatur-Spürhund
+    bool netzwerkWaechter   = true;  // Netzwerk-Wächter
+    bool pausiert           = false; // Gesamte Überwachung pausiert
+    bool mitWindowsStarten  = false; // HKCU\...\Run-Eintrag
+    bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
+};
+
+class WhitelistManager {
+public:
+    WhitelistManager();
+
+    // Lädt whitelist.json und settings.json (legt beim ersten Start Standardwerte an).
+    void Laden();
+
+    // Thread-sicher: Ist diese .exe (vollständiger Pfad) vertrauenswürdig?
+    bool IstVertraut(const std::wstring& exePfad) const;
+
+    // Änderungen werden sofort gespeichert. Rückgabe false = bereits vorhanden / ungültig.
+    bool OrdnerHinzufuegen(const std::wstring& ordner);
+    bool ProgrammHinzufuegen(const std::wstring& exePfad);
+    bool Entfernen(const std::wstring& eintrag);
+
+    std::vector<std::wstring> Ordner() const;
+    std::vector<std::wstring> Programme() const;
+
+    Einstellungen HoleEinstellungen() const;
+    void SetzeEinstellungen(const Einstellungen& e);
+
+    // Schreibt/entfernt den eigenen Autostart-Eintrag (HKCU\...\Run\DuncansWatchdog).
+    static bool MitWindowsStartenAnwenden(bool aktiv);
+    static bool MitWindowsStartenAktiv();
+
+private:
+    void WhitelistSpeichern() const;   // Aufrufer hält die Sperre
+    void EinstellungenSpeichern() const;
+    static std::wstring OrdnerNormalisieren(const std::wstring& ordner);
+
+    mutable std::shared_mutex m_mutex;
+    std::wstring m_whitelistPfad;
+    std::wstring m_settingsPfad;
+
+    // Anzeige-Form (Original-Schreibweise) und normalisierte Form (klein, ohne "\" am Ende)
+    std::vector<std::wstring> m_ordner, m_ordnerNorm;
+    std::vector<std::wstring> m_programme, m_programmeNorm;
+    Einstellungen m_einstellungen;
+};
+
+} // namespace wd

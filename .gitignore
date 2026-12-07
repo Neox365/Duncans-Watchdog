@@ -1,0 +1,36 @@
+# --- Build-Ausgaben (Visual Studio / CMake) ---
+build/
+out/
+x64/
+x86/
+Win32/
+Release/
+Debug/
+RelWithDebInfo/
+MinSizeRel/
+bin/
+.vs/
+*.user
+*.suo
+*.vcxproj.user
+*.aps
+*.ncb
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.ipch
+*.pdb
+*.ilk
+*.obj
+*.res
+*.tlog
+*.log
+CMakeUserPresets.json
+
+# --- Lokale Nutzerdaten (niemals hochladen) ---
+data/
+whitelist.json
+settings.json
+watchdog.log
+logs/

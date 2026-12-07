@@ -1,0 +1,73 @@
+# Duncan's Watchdog 🐕
+
+Ein ultraleichter System-Wachhund für Windows 10/11 – in reinem **C++20** und der **nativen Win32-API**.
+Komplett lokal: keine externen Abhängigkeiten, keine Telemetrie, kein Kernel-Treiber, keine Administratorrechte nötig.
+
+Der Wachhund läuft lautlos im System-Tray und schlägt an, wenn sich in seinem Revier etwas tut.
+
+## Die drei Sensoren
+
+| Sensor | Technik | Meldet |
+|---|---|---|
+| **Revier- & Autostart-Wächter** | `RegNotifyChangeKeyValue` auf `HKCU\…\Run`, `HKLM\…\Run` (64 + 32 Bit), `ReadDirectoryChangesW` auf die Autostart-Ordner | Neue oder geänderte Autostart-Einträge sofort als **Alarm** (mit Name, Befehl, Zielpfad, Signatur) |
+| **Prozess- & Signatur-Spürhund** | `CreateToolhelp32Snapshot` im 500-ms-Takt mit PID-Diffing, `WinVerifyTrust` (eingebettete und Katalog-Signaturen) | Unsignierte Programme (**Warnung**), Starts aus `\Temp\`, `\Downloads\`, `\AppData\Roaming\` (**Alarm**, wenn unsigniert) |
+| **Netzwerk-Wächter** | `GetExtendedTcpTable` (IPv4 + IPv6) | Alle Programme mit ausgehenden Internetverbindungen; unsignierte werden hervorgehoben |
+
+Windows-Systempfade, Store-Apps (`Program Files\WindowsApps`) und alles auf der **Rudel-Whitelist** wird stillschweigend durchgelassen. Jede auffällige `.exe` wird pro Sitzung nur einmal gemeldet – kein Fehlalarm-Spam.
+
+Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`, keine Online-Sperrlistenprüfung).
+
+## Stimmungen des Wachhunds
+
+| Zustand | Farbe | Bedeutung |
+|---|---|---|
+| Wachsam | `#74C7EC` | Wachhund aktiv – Alles ruhig im Revier |
+| Aufmerksam | `#F9E2AF` | Wachhund schlägt an – Unbekannte Aktivität |
+| Alarm | `#F38BA8` | Alarm! Verdächtige Änderung blockiert/gemeldet |
+| Schlafend | `#6C7086` | Wachhund pausiert |
+
+Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per GDI+ als Vektorgrafik gezeichnet – es gibt keine Bilddateien.
+
+## Bedienung
+
+- **X** schließt das Fenster in den System-Tray. Rechtsklick auf das Hunde-Symbol: *Wachhund öffnen*, *Überwachung pausieren/fortsetzen*, *Beenden*.
+- Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar).
+- **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
+- **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
+- **Sensoren & Whitelist:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
+- `DuncansWatchdog.exe --tray` startet direkt unsichtbar im Tray (so trägt sich der Autostart ein).
+
+## Daten (portabel)
+
+Alles liegt neben der `.exe` im Ordner `data\` und wird **nicht** ins Repository übernommen:
+
+```
+data\settings.json    Sensor-Schalter und Optionen
+data\whitelist.json   vertrauenswürdige Ordner und Programme
+data\watchdog.log     Protokoll aller Funde (rotiert ab 2 MB)
+```
+
+## Bauen
+
+Voraussetzung: Visual Studio 2022 oder 2026 mit „Desktopentwicklung mit C++“ (bringt CMake mit).
+
+```powershell
+.\build.ps1
+```
+
+Ergebnis: `bin\Release\DuncansWatchdog.exe` (statisch gelinkt, keine Laufzeit-DLLs nötig).
+Alternativ den Ordner direkt in Visual Studio öffnen (*Datei → Öffnen → Ordner*) – das CMake-Projekt wird automatisch erkannt.
+
+Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`.
+
+## Projektstruktur
+
+```
+src\main.cpp               Einstiegspunkt, Einzelinstanz, GDI+/COM
+src\WatchdogEngine.*       die drei Sensoren, Signaturprüfung, Prozess beenden
+src\WhitelistManager.*     Rudel-Whitelist und Einstellungen (JSON)
+src\DogGraphics.*          Wachhund-Emblem in 4 Zuständen, Icons
+src\MainWindow.*           Oberfläche (3 Tabs), Tray, Benachrichtigungen
+src\Json.*, Log.*          kleiner JSON-Parser, Protokoll
+src\Common.h               Farben, Hilfsfunktionen
+```

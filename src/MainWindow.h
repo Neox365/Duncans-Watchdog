@@ -1,0 +1,140 @@
+// MainWindow.h – Hauptfenster (3 Tabs), System-Tray-Steuerung und Benachrichtigungen
+//
+// Die Oberfläche wird vollständig selbst mit GDI+ gezeichnet (doppelt gepuffert).
+// Klickbare Flächen werden beim Zeichnen als "Klickbereiche" registriert und beim
+// Mausklick ausgewertet – so bleibt alles ohne zusätzliche Steuerelemente schlank.
+#pragma once
+
+#include <windows.h>
+#include <shellapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#include <deque>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "DogGraphics.h"
+#include "WatchdogEngine.h"
+
+namespace wd {
+
+class WhitelistManager;
+
+class MainWindow {
+public:
+    MainWindow(HINSTANCE instanz, WhitelistManager& whitelist, WatchdogEngine& engine);
+    ~MainWindow();
+
+    bool Erstellen(bool imTrayStarten);
+    HWND Hwnd() const { return m_hwnd; }
+
+private:
+    enum class Aktion {
+        Keine, Tab, PauseUmschalten, Leeren,
+        OrdnerOeffnen, Vertrauen, ProzessBeenden,
+        SensorUmschalten, OptionUmschalten,
+        OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
+    };
+
+    struct Klickbereich {
+        Gdiplus::RectF r;
+        Aktion aktion = Aktion::Keine;
+        uint64_t id = 0;      // Ereignis-ID, Tab-Index, Sensor-Nummer …
+        DWORD pid = 0;
+        std::wstring text;    // Pfad oder Whitelist-Eintrag
+    };
+
+    struct Schriften {
+        std::unique_ptr<Gdiplus::FontFamily> normal, halbfett;
+        std::unique_ptr<Gdiplus::Font> titel, zustand, ueberschrift, fett, normalText, klein, badge;
+    };
+
+    static LRESULT CALLBACK FensterProzedur(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT Behandeln(UINT msg, WPARAM wp, LPARAM lp);
+
+    // --- Zeichnen ---------------------------------------------------------------
+    void Zeichnen(HDC hdc);
+    void KopfzeileZeichnen(Gdiplus::Graphics& g, float breite);
+    void AlarmLogZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void EreignisKarteZeichnen(Gdiplus::Graphics& g, const Ereignis& e, const Gdiplus::RectF& karte);
+    void NetzwerkZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void EinstellungenZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void ScrollleisteZeichnen(Gdiplus::Graphics& g);
+
+    // Bausteine
+    float Knopf(Gdiplus::Graphics& g, float rechts, float y, const std::wstring& text, int stil,
+                Aktion a, uint64_t id = 0, DWORD pid = 0, const std::wstring& daten = {});
+    float KnopfLinks(Gdiplus::Graphics& g, float x, float y, const std::wstring& text, int stil,
+                     Aktion a, uint64_t id = 0, const std::wstring& daten = {});
+    float Abzeichen(Gdiplus::Graphics& g, float x, float y, const std::wstring& text, uint32_t farbe);
+    void Schalter(Gdiplus::Graphics& g, float x, float y, bool an, Aktion a, uint64_t id);
+    void Text(Gdiplus::Graphics& g, const std::wstring& t, const Gdiplus::Font* f, uint32_t farbe,
+              const Gdiplus::RectF& r, bool pfadKuerzen = false, Gdiplus::StringAlignment h = Gdiplus::StringAlignmentNear);
+    float TextBreite(Gdiplus::Graphics& g, const std::wstring& t, const Gdiplus::Font* f);
+    void BereichMerken(const Gdiplus::RectF& r, Aktion a, uint64_t id = 0, DWORD pid = 0, const std::wstring& t = {});
+    bool Hover(const Gdiplus::RectF& r) const;
+
+    // --- Logik ------------------------------------------------------------------
+    void Klicken(const Klickbereich& b);
+    void EreignisseAbholen();
+    void ZustandAktualisieren();
+    HundZustand ZustandBerechnen() const;
+    void PauseSetzen(bool pausiert);
+    void VertrauenHinzufuegen(const std::wstring& pfad);
+    void ProzessBeendenFragen(DWORD pid, const std::wstring& pfad);
+    void Zeigen(int tab = -1);
+    void Beenden();
+
+    // --- Tray -------------------------------------------------------------------
+    void TrayHinzufuegen();
+    void TrayAktualisieren();
+    void TrayMenue();
+    void Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm);
+
+    void DpiAnwenden(UINT dpi);
+    void IconsErzeugen();
+    void IconsFreigeben();
+    float S(float v) const { return v * static_cast<float>(m_dpi) / 96.0f; }
+    void Scrollen(float delta);
+    int AktuellerBereich(POINT p) const;
+
+    HINSTANCE m_instanz;
+    HWND m_hwnd = nullptr;
+    WhitelistManager& m_whitelist;
+    WatchdogEngine& m_engine;
+
+    UINT m_dpi = 96;
+    Schriften m_schrift;
+    int m_tab = 0;
+    float m_scroll[3] = {};
+    float m_inhaltHoehe = 0;
+    Gdiplus::RectF m_listenRect;
+    Gdiplus::RectF m_daumen;     // Scrollleisten-Daumen
+    bool m_listeGeclippt = false;
+
+    std::vector<Klickbereich> m_bereiche;
+    POINT m_maus{-1, -1};
+    bool m_mausVerfolgt = false;
+    int m_hoverIndex = -1;
+    int m_gedruecktIndex = -1;
+    bool m_daumenZiehen = false;
+    float m_ziehStartY = 0, m_ziehStartScroll = 0;
+
+    std::deque<Ereignis> m_ereignisse;      // neueste zuerst
+    size_t m_ereignisseGesamt = 0;
+    std::vector<NetzProzess> m_netz;
+    SYSTEMTIME m_netzZeit{};
+
+    HundZustand m_zustand = HundZustand::Wachsam;
+    HICON m_trayIcons[4] = {};
+    HICON m_grosseIcons[4] = {};
+    HICON m_ballonIcon = nullptr;
+    NOTIFYICONDATAW m_nid{};
+    UINT m_taskbarErstellt = 0;
+    bool m_trayHinweisGezeigt = false;
+    bool m_beendet = false;
+};
+
+} // namespace wd

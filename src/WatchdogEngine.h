@@ -1,0 +1,160 @@
+// WatchdogEngine.h – die drei Hintergrund-Sensoren des Wachhunds
+//
+//   1. Revier- & Autostart-Wächter  (RegNotifyChangeKeyValue + ReadDirectoryChangesW)
+//   2. Prozess- & Signatur-Spürhund (Toolhelp-Snapshot im 500-ms-Takt, PID-Diffing, WinVerifyTrust)
+//   3. Netzwerk-Wächter              (GetExtendedTcpTable, IPv4 + IPv6)
+//
+// Alle Sensoren laufen in eigenen std::jthreads und warten auf Win32-Events, damit die
+// CPU-Last im Leerlauf praktisch null bleibt. Funde werden in einer thread-sicheren
+// Warteschlange gesammelt; das Fenster wird per PostMessage benachrichtigt.
+#pragma once
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace wd {
+
+class WhitelistManager;
+
+enum class Kategorie { System, Autostart, Prozess, Netzwerk };
+enum class Schwere { Info, Warnung, Alarm };
+enum class SignaturStatus { Unbekannt, Signiert, Unsigniert, Ungueltig };
+enum class Sensor { Autostart = 0, Prozess = 1, Netzwerk = 2 };
+
+struct SignaturInfo {
+    SignaturStatus status = SignaturStatus::Unbekannt;
+    std::wstring herausgeber; // z. B. "Microsoft Corporation"
+    bool IstSigniert() const { return status == SignaturStatus::Signiert; }
+};
+
+// Ein Fund des Wachhunds (eine Karte im Alarm-Log)
+struct Ereignis {
+    uint64_t id = 0;
+    SYSTEMTIME zeit{};
+    Kategorie kategorie = Kategorie::System;
+    Schwere schwere = Schwere::Info;
+    std::wstring titel;   // Kurzbeschreibung
+    std::wstring detail;  // Zusätzliche Erklärung (Ort, Grund, Ziel-IP …)
+    std::wstring pfad;    // Betroffene Datei (.exe)
+    DWORD pid = 0;        // Laufender Prozess (0 = keiner)
+    SignaturInfo signatur;
+    bool vertraut = false; // vom Nutzer nachträglich als vertrauenswürdig markiert
+};
+
+struct NetzVerbindung {
+    std::wstring zielIp;
+    uint16_t zielPort = 0;
+    uint16_t lokalerPort = 0;
+};
+
+// Ein Programm mit mindestens einer externen, ausgehenden TCP-Verbindung
+struct NetzProzess {
+    DWORD pid = 0;
+    std::wstring name;
+    std::wstring pfad;
+    SignaturInfo signatur;
+    bool vertraut = false; // Whitelist oder Windows-Systempfad
+    std::vector<NetzVerbindung> verbindungen;
+
+    // Unsigniert oder ungültig signiert und nicht vertrauenswürdig
+    bool IstAuffaellig() const {
+        return !vertraut && (signatur.status == SignaturStatus::Unsigniert || signatur.status == SignaturStatus::Ungueltig);
+    }
+};
+
+class WatchdogEngine {
+public:
+    explicit WatchdogEngine(WhitelistManager& whitelist);
+    ~WatchdogEngine();
+
+    WatchdogEngine(const WatchdogEngine&) = delete;
+    WatchdogEngine& operator=(const WatchdogEngine&) = delete;
+
+    // Startet alle Sensor-Threads. Neue Funde lösen WM_APP_ENGINE_EVENTS an fenster aus.
+    void Starten(HWND fenster);
+    void Stoppen();
+
+    void SetzePausiert(bool pausiert);
+    bool IstPausiert() const { return m_pausiert.load(); }
+    void SetzeSensor(Sensor s, bool aktiv);
+    bool SensorAktiv(Sensor s) const { return m_sensorAktiv[static_cast<int>(s)].load(); }
+
+    // Holt alle seit dem letzten Aufruf gesammelten Ereignisse (UI-Thread).
+    std::vector<Ereignis> NeueEreignisseHolen();
+
+    // Aktuelle Liste der Programme mit Internetverbindungen.
+    std::vector<NetzProzess> NetzwerkSchnappschuss() const;
+    void NetzwerkJetztAktualisieren();
+
+    // Läuft der Prozess mit dieser PID noch (laut letztem Snapshot)?
+    bool ProzessLaeuft(DWORD pid) const;
+
+    // Vergisst bereits gemeldete Pfade, damit sie erneut gemeldet werden können (nach "Leeren").
+    void GemeldeteZuruecksetzen();
+
+    // Beendet einen Prozess – nur wenn die PID noch zur erwarteten .exe gehört.
+    static bool ProzessBeenden(DWORD pid, const std::wstring& erwarteterPfad, std::wstring& fehler);
+
+    // Signaturprüfung per WinVerifyTrust (eingebettet + Katalog), mit Zwischenspeicher.
+    static SignaturInfo SignaturPruefen(const std::wstring& pfad);
+
+    static std::wstring ProzessPfad(DWORD pid);
+
+private:
+    void AutostartSchleife(std::stop_token st);
+    void ProzessSchleife(std::stop_token st);
+    void NetzwerkSchleife(std::stop_token st);
+
+    void ProzessPruefen(DWORD pid, const std::wstring& exeName);
+    void NetzwerkScannen(bool melden);
+
+    void Melden(Ereignis e);
+    bool SensorLaeuft(Sensor s) const { return !m_pausiert.load() && SensorAktiv(s); }
+    bool IstSystemPfad(const std::wstring& pfadKlein) const;
+    bool ErstmalsGemeldet(const std::wstring& schluessel);
+
+    WhitelistManager& m_whitelist;
+    HWND m_fenster = nullptr;
+    HANDLE m_stopEvent = nullptr;      // manuell, beendet alle Wartezustände
+    HANDLE m_netzRefreshEvent = nullptr;
+    DWORD m_eigenePid = 0;
+    std::wstring m_eigenerPfadKlein;
+    std::wstring m_windowsOrdnerKlein;
+    std::wstring m_windowsAppsKlein;
+
+    std::atomic<bool> m_pausiert{false};
+    std::atomic<bool> m_sensorAktiv[3] = {true, true, true};
+    std::atomic<bool> m_nachrichtAusstehend{false};
+    std::atomic<uint64_t> m_naechsteId{1};
+
+    mutable std::mutex m_ereignisMutex;
+    std::vector<Ereignis> m_warteschlange;
+
+    std::mutex m_gemeldetMutex;
+    std::unordered_set<std::wstring> m_gemeldet;
+
+    mutable std::shared_mutex m_pidMutex;
+    std::unordered_set<DWORD> m_lebendePids;
+
+    mutable std::mutex m_netzMutex;
+    std::vector<NetzProzess> m_netz;
+    std::unordered_map<DWORD, std::wstring> m_pidPfadCache; // nur im Netzwerk-Thread
+
+    std::jthread m_autostartThread;
+    std::jthread m_prozessThread;
+    std::jthread m_netzThread;
+};
+
+const wchar_t* KategorieText(Kategorie k);
+const wchar_t* SignaturText(const SignaturInfo& s);
+
+} // namespace wd

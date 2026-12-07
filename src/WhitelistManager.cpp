@@ -1,0 +1,217 @@
+// WhitelistManager.cpp – JSON-Speicherung der Rudel-Whitelist und der Einstellungen
+#include "WhitelistManager.h"
+#include "Common.h"
+#include "Json.h"
+#include "Log.h"
+
+#include <algorithm>
+#include <mutex>
+
+namespace wd {
+
+namespace {
+constexpr wchar_t kRunSchluessel[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+// Steam-Ordner aus der Registry (nur als Vorschlag beim allerersten Start)
+std::wstring SteamOrdnerFinden() {
+    wchar_t buf[MAX_PATH] = {};
+    DWORD groesse = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, buf, &groesse) != ERROR_SUCCESS)
+        return {};
+    std::wstring p = buf;
+    std::replace(p.begin(), p.end(), L'/', L'\\');
+    if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) return {};
+    return p;
+}
+
+void ListeLesen(const json::Wert& wurzel, const wchar_t* schluessel, std::vector<std::wstring>& ziel) {
+    if (const json::Wert* l = wurzel.Finde(schluessel); l && l->IstListe())
+        for (const auto& e : l->Elemente())
+            if (e.typ() == json::Wert::Typ::Text && !e.AlsText().empty()) ziel.push_back(e.AlsText());
+}
+} // namespace
+
+WhitelistManager::WhitelistManager() {
+    m_whitelistPfad = DatenOrdner() + L"\\whitelist.json";
+    m_settingsPfad  = DatenOrdner() + L"\\settings.json";
+}
+
+std::wstring WhitelistManager::OrdnerNormalisieren(const std::wstring& ordner) {
+    std::wstring n = Klein(ordner);
+    std::replace(n.begin(), n.end(), L'/', L'\\');
+    while (n.size() > 3 && n.back() == L'\\') n.pop_back();
+    return n;
+}
+
+void WhitelistManager::Laden() {
+    std::unique_lock lock(m_mutex);
+    m_ordner.clear(); m_ordnerNorm.clear();
+    m_programme.clear(); m_programmeNorm.clear();
+
+    if (auto w = json::DateiLesen(m_whitelistPfad); w && w->IstObjekt()) {
+        ListeLesen(*w, L"vertrauenswuerdigeOrdner", m_ordner);
+        ListeLesen(*w, L"vertrauenswuerdigeProgramme", m_programme);
+    } else {
+        // Erster Start: Steam vorschlagen, falls vorhanden
+        if (GetFileAttributesW(m_whitelistPfad.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            if (auto steam = SteamOrdnerFinden(); !steam.empty()) m_ordner.push_back(steam);
+            log::Info(L"Neue whitelist.json angelegt.");
+        } else {
+            log::Fehler(L"whitelist.json ist beschädigt – es wird mit einer leeren Whitelist gestartet.");
+        }
+        WhitelistSpeichern();
+    }
+    for (const auto& o : m_ordner)    m_ordnerNorm.push_back(OrdnerNormalisieren(o));
+    for (const auto& p : m_programme) m_programmeNorm.push_back(Klein(p));
+
+    Einstellungen e;
+    if (auto s = json::DateiLesen(m_settingsPfad); s && s->IstObjekt()) {
+        auto b = [&](const wchar_t* k, bool standard) {
+            const json::Wert* v = s->Finde(k);
+            return v ? v->AlsBool(standard) : standard;
+        };
+        e.autostartWaechter  = b(L"autostartWaechter", true);
+        e.prozessSpuerhund   = b(L"prozessSpuerhund", true);
+        e.netzwerkWaechter   = b(L"netzwerkWaechter", true);
+        e.pausiert           = b(L"pausiert", false);
+        e.benachrichtigungen = b(L"benachrichtigungen", true);
+    }
+    // "Mit Windows starten" spiegelt immer den echten Registry-Zustand wider
+    e.mitWindowsStarten = MitWindowsStartenAktiv();
+    m_einstellungen = e;
+    EinstellungenSpeichern();
+}
+
+bool WhitelistManager::IstVertraut(const std::wstring& exePfad) const {
+    if (exePfad.empty()) return false;
+    std::wstring p = Klein(exePfad);
+    std::shared_lock lock(m_mutex);
+    for (const auto& prog : m_programmeNorm)
+        if (p == prog) return true;
+    for (const auto& o : m_ordnerNorm) {
+        if (o.empty()) continue;
+        if (BeginntMit(p, o) && (p.size() == o.size() || p[o.size()] == L'\\' || o.back() == L'\\'))
+            return true;
+    }
+    return false;
+}
+
+bool WhitelistManager::OrdnerHinzufuegen(const std::wstring& ordner) {
+    if (ordner.empty()) return false;
+    std::unique_lock lock(m_mutex);
+    std::wstring n = OrdnerNormalisieren(ordner);
+    if (std::find(m_ordnerNorm.begin(), m_ordnerNorm.end(), n) != m_ordnerNorm.end()) return false;
+    m_ordner.push_back(ordner);
+    m_ordnerNorm.push_back(n);
+    WhitelistSpeichern();
+    log::Info(L"Whitelist: Ordner hinzugefügt – " + ordner);
+    return true;
+}
+
+bool WhitelistManager::ProgrammHinzufuegen(const std::wstring& exePfad) {
+    if (exePfad.empty()) return false;
+    std::unique_lock lock(m_mutex);
+    std::wstring n = Klein(exePfad);
+    if (std::find(m_programmeNorm.begin(), m_programmeNorm.end(), n) != m_programmeNorm.end()) return false;
+    m_programme.push_back(exePfad);
+    m_programmeNorm.push_back(n);
+    WhitelistSpeichern();
+    log::Info(L"Whitelist: Programm hinzugefügt – " + exePfad);
+    return true;
+}
+
+bool WhitelistManager::Entfernen(const std::wstring& eintrag) {
+    std::unique_lock lock(m_mutex);
+    bool entfernt = false;
+    for (size_t i = 0; i < m_ordner.size(); ++i)
+        if (m_ordner[i] == eintrag) {
+            m_ordner.erase(m_ordner.begin() + static_cast<ptrdiff_t>(i));
+            m_ordnerNorm.erase(m_ordnerNorm.begin() + static_cast<ptrdiff_t>(i));
+            entfernt = true;
+            break;
+        }
+    if (!entfernt)
+        for (size_t i = 0; i < m_programme.size(); ++i)
+            if (m_programme[i] == eintrag) {
+                m_programme.erase(m_programme.begin() + static_cast<ptrdiff_t>(i));
+                m_programmeNorm.erase(m_programmeNorm.begin() + static_cast<ptrdiff_t>(i));
+                entfernt = true;
+                break;
+            }
+    if (entfernt) {
+        WhitelistSpeichern();
+        log::Info(L"Whitelist: Eintrag entfernt – " + eintrag);
+    }
+    return entfernt;
+}
+
+std::vector<std::wstring> WhitelistManager::Ordner() const {
+    std::shared_lock lock(m_mutex);
+    return m_ordner;
+}
+
+std::vector<std::wstring> WhitelistManager::Programme() const {
+    std::shared_lock lock(m_mutex);
+    return m_programme;
+}
+
+Einstellungen WhitelistManager::HoleEinstellungen() const {
+    std::shared_lock lock(m_mutex);
+    return m_einstellungen;
+}
+
+void WhitelistManager::SetzeEinstellungen(const Einstellungen& e) {
+    std::unique_lock lock(m_mutex);
+    m_einstellungen = e;
+    EinstellungenSpeichern();
+}
+
+void WhitelistManager::WhitelistSpeichern() const {
+    json::Wert w = json::Wert::Objekt();
+    json::Wert ordner = json::Wert::Liste();
+    for (const auto& o : m_ordner) ordner.Anhaengen(json::Wert::Text(o));
+    json::Wert programme = json::Wert::Liste();
+    for (const auto& p : m_programme) programme.Anhaengen(json::Wert::Text(p));
+    w.Setzen(L"vertrauenswuerdigeOrdner", std::move(ordner));
+    w.Setzen(L"vertrauenswuerdigeProgramme", std::move(programme));
+    if (!json::DateiSchreiben(m_whitelistPfad, w))
+        log::Fehler(L"whitelist.json konnte nicht gespeichert werden.");
+}
+
+void WhitelistManager::EinstellungenSpeichern() const {
+    json::Wert s = json::Wert::Objekt();
+    s.Setzen(L"autostartWaechter", json::Wert::Bool(m_einstellungen.autostartWaechter));
+    s.Setzen(L"prozessSpuerhund", json::Wert::Bool(m_einstellungen.prozessSpuerhund));
+    s.Setzen(L"netzwerkWaechter", json::Wert::Bool(m_einstellungen.netzwerkWaechter));
+    s.Setzen(L"pausiert", json::Wert::Bool(m_einstellungen.pausiert));
+    s.Setzen(L"mitWindowsStarten", json::Wert::Bool(m_einstellungen.mitWindowsStarten));
+    s.Setzen(L"benachrichtigungen", json::Wert::Bool(m_einstellungen.benachrichtigungen));
+    if (!json::DateiSchreiben(m_settingsPfad, s))
+        log::Fehler(L"settings.json konnte nicht gespeichert werden.");
+}
+
+bool WhitelistManager::MitWindowsStartenAnwenden(bool aktiv) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunSchluessel, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;
+    LSTATUS r;
+    if (aktiv) {
+        std::wstring befehl = L"\"" + EigenerExePfad() + L"\" --tray";
+        r = RegSetValueExW(key, kAutostartName, 0, REG_SZ, reinterpret_cast<const BYTE*>(befehl.c_str()),
+                           static_cast<DWORD>((befehl.size() + 1) * sizeof(wchar_t)));
+    } else {
+        r = RegDeleteValueW(key, kAutostartName);
+        if (r == ERROR_FILE_NOT_FOUND) r = ERROR_SUCCESS;
+    }
+    RegCloseKey(key);
+    return r == ERROR_SUCCESS;
+}
+
+bool WhitelistManager::MitWindowsStartenAktiv() {
+    wchar_t buf[2048] = {};
+    DWORD groesse = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunSchluessel, kAutostartName, RRF_RT_REG_SZ, nullptr, buf, &groesse) != ERROR_SUCCESS)
+        return false;
+    return Enthaelt(Klein(buf), Klein(EigenerExePfad()));
+}
+
+} // namespace wd
