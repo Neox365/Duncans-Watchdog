@@ -21,6 +21,7 @@ namespace wd {
 namespace {
 
 constexpr UINT_PTR kTimerSekunde = 1;
+constexpr UINT_PTR kTimerHund = 2;
 constexpr UINT kMenueOeffnen = 1001;
 constexpr UINT kMenuePause   = 1002;
 constexpr UINT kMenueBeenden = 1003;
@@ -158,6 +159,7 @@ MainWindow::MainWindow(HINSTANCE instanz, WhitelistManager& whitelist, WatchdogE
 MainWindow::~MainWindow() {
     if (m_nid.hWnd) Shell_NotifyIconW(NIM_DELETE, &m_nid);
     IconsFreigeben();
+    if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
 }
 
 bool MainWindow::Erstellen(bool imTrayStarten) {
@@ -208,6 +210,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     TrayHinzufuegen();
     ZustandAktualisieren();
     SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
+    SetTimer(m_hwnd, kTimerHund, 50, nullptr);
 
     if (!imTrayStarten) {
         ShowWindow(m_hwnd, SW_SHOWNORMAL);
@@ -395,6 +398,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_TIMER:
+        if (wp == kTimerHund) HundAnimieren();
         if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd))
             InvalidateRect(m_hwnd, nullptr, FALSE); // Zeitangaben und "Prozess beenden"-Knöpfe aktuell halten
         return 0;
@@ -417,6 +421,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_DESTROY:
         KillTimer(m_hwnd, kTimerSekunde);
+        KillTimer(m_hwnd, kTimerHund);
         PostQuitMessage(0);
         return 0;
 
@@ -601,6 +606,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         m_bereiche.clear();
         m_daumen = RectF();
         m_listeGeclippt = false;
+        SetRectEmpty(&m_hundRect);
 
         float fw = static_cast<float>(w), fh = static_cast<float>(h);
         KopfzeileZeichnen(g, fw);
@@ -716,7 +722,14 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     }
     RundRahmen(g, karte, S(14), GdiFarbe(zf, 90), S(1.2f));
 
-    HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_zustand, true);
+    m_hundRect = {static_cast<LONG>(karte.X + S(6)), static_cast<LONG>(karte.Y + S(3)),
+                  static_cast<LONG>(karte.X + S(166)), static_cast<LONG>(karte.GetBottom() - S(3))};
+    g.Flush(FlushIntentionSync);
+    HDC dc = g.GetHDC();
+    HintergrundMerken(dc);
+    g.ReleaseHDC(dc);
+    m_pose = PoseBerechnen(m_zustand, GetTickCount64());
+    HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_zustand, true, m_pose);
 
     // Knöpfe rechts
     float knopfRechts = karte.GetRight() - S(22);
@@ -1015,7 +1028,7 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     const Zeile optionen[] = {
         {L"Mit Windows starten", L"Startet den Wachhund nach der Anmeldung unauffällig im System-Tray.", e.mitWindowsStarten,
          Aktion::OptionUmschalten, 0},
-        {L"Benachrichtigungen bei Alarm", L"Zeigt eine Windows-Benachrichtigung, wenn der Wachhund bellt.",
+        {L"Benachrichtigungen bei Alarm", L"Zeigt eine Windows-Benachrichtigung, wenn der Wachhund anschlägt.",
          e.benachrichtigungen, Aktion::OptionUmschalten, 1},
     };
     zeilenKarte(optionen, 2);
@@ -1071,6 +1084,47 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     m_inhaltHoehe = y + m_scroll[2] - m_listenRect.Y;
     g.ResetClip();
     m_listeGeclippt = false;
+}
+
+void MainWindow::HintergrundMerken(HDC quelle) {
+    const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
+    if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
+    HDC fenster = GetDC(m_hwnd);
+    m_hundHintergrund = CreateCompatibleBitmap(fenster, b, h);
+    HDC ziel = CreateCompatibleDC(fenster);
+    HGDIOBJ alt = SelectObject(ziel, m_hundHintergrund);
+    BitBlt(ziel, 0, 0, b, h, quelle, m_hundRect.left, m_hundRect.top, SRCCOPY);
+    SelectObject(ziel, alt);
+    DeleteDC(ziel);
+    ReleaseDC(m_hwnd, fenster);
+}
+
+void MainWindow::HundAnimieren() {
+    // Nur wenn der Hund wirklich zu sehen ist und sich etwas ändert
+    if (m_tab != 0 || !m_hundHintergrund || IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;
+    const HundPose pose = PoseBerechnen(m_zustand, GetTickCount64());
+    if (pose == m_pose) return;
+    m_pose = pose;
+
+    const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
+    HDC fenster = GetDC(m_hwnd);
+    HDC mem = CreateCompatibleDC(fenster);
+    HDC hg = CreateCompatibleDC(fenster);
+    HBITMAP bild = CreateCompatibleBitmap(fenster, b, h);
+    HGDIOBJ altMem = SelectObject(mem, bild);
+    HGDIOBJ altHg = SelectObject(hg, m_hundHintergrund);
+    BitBlt(mem, 0, 0, b, h, hg, 0, 0, SRCCOPY);
+    {
+        Graphics g(mem);
+        HundZeichnen(g, RectF(S(10), S(6), S(140), S(140)), m_zustand, true, pose);
+    }
+    BitBlt(fenster, m_hundRect.left, m_hundRect.top, b, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, altMem);
+    SelectObject(hg, altHg);
+    DeleteObject(bild);
+    DeleteDC(mem);
+    DeleteDC(hg);
+    ReleaseDC(m_hwnd, fenster);
 }
 
 // ===========================================================================

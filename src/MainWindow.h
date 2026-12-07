@@ -96,6 +96,8 @@ private:
     void TrayMenue();
     void Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm);
 
+    void HundAnimieren();         // zeichnet nur den Hund der Status-Karte neu
+    void HintergrundMerken(HDC quelle);
     void DpiAnwenden(UINT dpi);
     void IconsErzeugen();
     void IconsFreigeben();
@@ -131,6 +133,9 @@ private:
     SYSTEMTIME m_netzZeit{};
 
     HundZustand m_zustand = HundZustand::Wachsam;
+    RECT m_hundRect{};                  // Lage des großen Hundes (leer = nicht sichtbar)
+    HBITMAP m_hundHintergrund = nullptr; // Karte ohne Hund
+    HundPose m_pose;
     HICON m_trayIcons[4] = {};
     HICON m_grosseIcons[4] = {};
     HICON m_ballonIcon = nullptr;

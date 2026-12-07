@@ -23,9 +23,24 @@ uint32_t ZustandsFarbe(HundZustand z);
 const wchar_t* ZustandsTitel(HundZustand z);   // "Wachsam", "Aufmerksam" …
 const wchar_t* ZustandsText(HundZustand z);    // "Wachhund aktiv – Alles ruhig im Revier" …
 
+// Momentaufnahme der Animation (Standard = ruhiges Standbild)
+struct HundPose {
+    bool blinzeln = false;
+    float ohr = 0;    // 0..1: Zucken des rechten Ohrs
+    float welle = 0;  // 0..1: Pulsieren der Bellwellen
+    float traum = 0;  // 0..1: Aufsteigen der "Zz"
+    bool operator==(const HundPose&) const = default;
+};
+
+// Pose zum Zeitpunkt ms (z. B. GetTickCount64)
+HundPose PoseBerechnen(HundZustand z, unsigned long long ms);
+
+// Abzeichen (dunkler Hintergrund + Hund) in Pixelgröße, für Tray- und Programm-Icon
+void HundAbzeichenZeichnen(Gdiplus::Graphics& g, int groesse, HundZustand z);
+
 // Zeichnet den Hundekopf in das Quadrat 'bereich'.
 //  mitDetails: Bell-Schallwellen (Alarm) bzw. "Zz" (Schlafend) – nur für große Darstellungen.
-void HundZeichnen(Gdiplus::Graphics& g, const Gdiplus::RectF& bereich, HundZustand z, bool mitDetails);
+void HundZeichnen(Gdiplus::Graphics& g, const Gdiplus::RectF& bereich, HundZustand z, bool mitDetails, const HundPose& pose = {});
 
 // Erzeugt ein Icon (Tray / Fenster) mit dunklem Abzeichen-Hintergrund. Aufrufer gibt es mit DestroyIcon frei.
 HICON HundIconErzeugen(HundZustand z, int groesse);

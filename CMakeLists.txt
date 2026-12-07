@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DuncansWatchdog VERSION 0.1.1 LANGUAGES CXX RC)
+project(DuncansWatchdog VERSION 0.1.2 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "Duncan's Watchdog wird mit MSVC (Visual Studio) gebaut.")
@@ -13,7 +13,23 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Statische C-Laufzeit: die fertige .exe braucht keine VC-Redistributable-DLLs.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# Programm-Icon beim Bauen aus der Hunde-Vektorgrafik erzeugen
+add_executable(IconErzeugen tools/IconErzeugen.cpp src/DogGraphics.cpp)
+target_include_directories(IconErzeugen PRIVATE src)
+target_compile_definitions(IconErzeugen PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(IconErzeugen PRIVATE /utf-8)
+target_link_libraries(IconErzeugen PRIVATE gdiplus ole32 user32 gdi32)
+
+set(HUND_ICON "${CMAKE_BINARY_DIR}/generiert/hund.ico")
+add_custom_command(OUTPUT "${HUND_ICON}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/generiert"
+    COMMAND IconErzeugen "${HUND_ICON}"
+    DEPENDS IconErzeugen
+    VERBATIM)
+set_source_files_properties(src/resource.rc PROPERTIES OBJECT_DEPENDS "${HUND_ICON}")
+
 add_executable(DuncansWatchdog WIN32
+    "${HUND_ICON}"
     src/main.cpp
     src/Common.h
     src/Log.h
@@ -45,6 +61,7 @@ target_compile_options(DuncansWatchdog PRIVATE /W4 /utf-8 /permissive- /Zc:__cpl
 target_link_libraries(DuncansWatchdog PRIVATE
     advapi32 iphlpapi wintrust crypt32 gdiplus shell32 ole32 user32 gdi32 dwmapi ws2_32 shlwapi
 )
+target_include_directories(DuncansWatchdog PRIVATE "${CMAKE_BINARY_DIR}/generiert")
 
 set_target_properties(DuncansWatchdog PROPERTIES
     OUTPUT_NAME "DuncansWatchdog"

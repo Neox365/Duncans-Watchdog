@@ -70,7 +70,20 @@ void Spiegeln(const PointF (&quelle)[N], PointF (&ziel)[N]) {
 
 } // namespace
 
-void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDetails) {
+HundPose PoseBerechnen(HundZustand z, unsigned long long ms) {
+    HundPose p;
+    if (z == HundZustand::Schlafend) {
+        p.traum = static_cast<float>(ms % 2800 / 100) / 28.0f; // 10 Bilder pro Sekunde reichen
+        return p;
+    }
+    p.blinzeln = ms % 4200 < 150;
+    const auto zucken = ms % 6700;
+    if (zucken >= 2000 && zucken < 2300) p.ohr = std::sin((zucken - 2000) / 300.0f * 3.14159265f);
+    if (z == HundZustand::Alarm) p.welle = static_cast<float>(ms % 800 / 50) / 16.0f;
+    return p;
+}
+
+void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDetails, const HundPose& pose) {
     const uint32_t haupt   = ZustandsFarbe(z);
     const uint32_t dunkel  = Mischen(haupt, farbe::Hintergrund, 0.38f); // Schnauze, Innenohr
     const uint32_t grund   = farbe::Hintergrund;
@@ -111,6 +124,10 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
         Vieleck(g, fuellungDunkel, nullptr, schlafInnenL);
         Vieleck(g, fuellungDunkel, nullptr, schlafInnenR);
     } else {
+        ohrR[0].X += pose.ohr * 6.0f; // Zucken: Spitze des rechten Ohrs kippt
+        ohrR[0].Y += pose.ohr * 5.0f;
+        innenR[0].X += pose.ohr * 4.5f;
+        innenR[0].Y += pose.ohr * 3.5f;
         Vieleck(g, fuellung, &kontur, ohrL);
         Vieleck(g, fuellung, &kontur, ohrR);
         Vieleck(g, fuellungDunkel, nullptr, innenL);
@@ -131,7 +148,13 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     Vieleck(g, fuellungDunkel, nullptr, stirn);
 
     // --- Augen je nach Stimmung ------------------------------------------------------
-    switch (z) {
+    if (pose.blinzeln && z != HundZustand::Schlafend) {
+        Pen lid(GdiFarbe(grund), 2.4f);
+        lid.SetStartCap(LineCapRound);
+        lid.SetEndCap(LineCapRound);
+        g.DrawLine(&lid, 32.0f, 46.0f, 43.0f, 47.5f);
+        g.DrawLine(&lid, 68.0f, 46.0f, 57.0f, 47.5f);
+    } else switch (z) {
     case HundZustand::Wachsam: {
         const PointF augeL[] = {{30, 43}, {44, 47}, {42, 51}, {33, 48}};
         PointF augeR[4];
@@ -213,7 +236,8 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     if (mitDetails && z == HundZustand::Alarm) {
         // Bell-Schallwellen links und rechts
         for (int i = 0; i < 2; ++i) {
-            Pen welle(GdiFarbe(haupt, static_cast<BYTE>(i == 0 ? 230 : 140)), 3.2f);
+            const float puls = 0.5f + 0.5f * std::cos((pose.welle - i * 0.3f) * 6.2831853f);
+            Pen welle(GdiFarbe(haupt, static_cast<BYTE>((i == 0 ? 230 : 160) * (0.35f + 0.65f * puls))), 3.2f);
             welle.SetStartCap(LineCapRound);
             welle.SetEndCap(LineCapRound);
             float r = 52.0f + i * 9.0f;
@@ -226,8 +250,9 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
         Font gross(&familie, 18.0f, FontStyleBold, UnitPixel);
         Font klein(&familie, 13.0f, FontStyleBold, UnitPixel);
         g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-        g.DrawString(L"Z", 1, &gross, PointF(86, -10), &zPinsel);
-        g.DrawString(L"z", 1, &klein, PointF(102, -20), &zPinsel);
+        const float hub = std::sin(pose.traum * 6.2831853f) * 3.0f;
+        g.DrawString(L"Z", 1, &gross, PointF(86, -10 - hub), &zPinsel);
+        g.DrawString(L"z", 1, &klein, PointF(102, -20 + hub), &zPinsel);
     }
 
     g.Restore(zustand);
@@ -238,6 +263,14 @@ HICON HundIconErzeugen(HundZustand z, int groesse) {
     Bitmap bild(groesse, groesse, PixelFormat32bppARGB);
     {
         Graphics g(&bild);
+        HundAbzeichenZeichnen(g, groesse, z);
+    }
+    HICON icon = nullptr;
+    bild.GetHICON(&icon);
+    return icon;
+}
+
+void HundAbzeichenZeichnen(Graphics& g, int groesse, HundZustand z) {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
         g.Clear(Color(0, 0, 0, 0));
@@ -256,10 +289,6 @@ HICON HundIconErzeugen(HundZustand z, int groesse) {
 
         const float innen = s * 0.08f;
         HundZeichnen(g, RectF(innen, innen * 0.8f, s - 2 * innen, s - 2 * innen), z, false);
-    }
-    HICON icon = nullptr;
-    bild.GetHICON(&icon);
-    return icon;
 }
 
 } // namespace wd
