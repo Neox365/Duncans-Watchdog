@@ -73,6 +73,14 @@ struct NetzProzess {
     }
 };
 
+// Ein vorhandener Autostart-Eintrag (für die Übersicht)
+struct AutostartEintrag {
+    int ort = 0; // wie Ereignis::autostartOrt
+    std::wstring name, befehl, ziel;
+    SignaturInfo signatur;
+    bool aktiv = true;
+};
+
 class WatchdogEngine {
 public:
     explicit WatchdogEngine(WhitelistManager& whitelist);
@@ -112,6 +120,7 @@ public:
     static std::wstring ProzessPfad(DWORD pid);
 
     // Autostart-Eintrag (de)aktivieren – wie der Task-Manager über "StartupApproved", jederzeit umkehrbar.
+    static std::vector<AutostartEintrag> AutostartListe(); // Aufrufer-Thread braucht COM
     static bool AutostartIstAktiv(int ort, const std::wstring& name);
     static bool AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler);
 

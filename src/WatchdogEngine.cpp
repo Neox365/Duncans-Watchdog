@@ -545,6 +545,33 @@ std::wstring BekannterOrdner(REFKNOWNFOLDERID id) {
 
 } // namespace
 
+std::vector<AutostartEintrag> WatchdogEngine::AutostartListe() {
+    std::vector<AutostartEintrag> liste;
+    auto anhaengen = [&](int ort, const std::wstring& name, const std::wstring& befehl, const std::wstring& ziel) {
+        liste.push_back({ort, name, befehl, ziel, SignaturPruefen(ziel), AutostartIstAktiv(ort, name)});
+    };
+    const struct { HKEY wurzel; REGSAM ansicht; } run[] = {
+        {HKEY_CURRENT_USER, 0}, {HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY}, {HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY}};
+    for (int i = 0; i < 3; ++i) {
+        HKEY h = nullptr;
+        if (RegOpenKeyExW(run[i].wurzel, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0,
+                          KEY_READ | run[i].ansicht, &h) != ERROR_SUCCESS)
+            continue;
+        for (const auto& [name, befehl] : RunWerteLesen(h))
+            if (!name.empty()) anhaengen(i, name, befehl, ExeAusBefehl(befehl));
+        RegCloseKey(h);
+    }
+    const std::wstring ordner[] = {BekannterOrdner(FOLDERID_Startup), BekannterOrdner(FOLDERID_CommonStartup)};
+    for (int i = 0; i < 2; ++i) {
+        if (ordner[i].empty()) continue;
+        for (const auto& [name, wert] : OrdnerLesen(ordner[i])) {
+            std::wstring ziel = wert.substr(0, wert.rfind(L'|'));
+            anhaengen(3 + i, name, ordner[i] + L"\\" + name, ziel);
+        }
+    }
+    return liste;
+}
+
 void WatchdogEngine::AutostartSchleife(std::stop_token st) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 

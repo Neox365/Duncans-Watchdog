@@ -30,7 +30,7 @@ constexpr size_t kMaxEreignisse = 500;
 
 enum KnopfStil { Primaer = 0, Sekundaer = 1, Gefahr = 2, Erfolg = 3 };
 
-const wchar_t* const kTabNamen[3] = {L"Alarm-Log", L"Netzwerk-Monitor", L"Sensoren & Whitelist"};
+const wchar_t* const kTabNamen[4] = {L"Alarm-Log", L"Netzwerk-Monitor", L"Autostart", L"Sensoren & Whitelist"};
 
 GraphicsPath* RundPfad(GraphicsPath& p, const RectF& r, float radius) {
     float d = std::min(radius * 2, std::min(r.Width, r.Height));
@@ -294,7 +294,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-        mmi->ptMinTrackSize.x = static_cast<LONG>(S(900));
+        mmi->ptMinTrackSize.x = static_cast<LONG>(S(1000));
         mmi->ptMinTrackSize.y = static_cast<LONG>(S(600));
         return 0;
     }
@@ -392,7 +392,8 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == VK_HOME) Scrollen(-1e9f);
         else if (wp == VK_END) Scrollen(1e9f);
         else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
-            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 2 : 1)) % 3;
+            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 3 : 1)) % 4;
+            if (m_tab == 2) AutostartListeLaden();
             InvalidateRect(m_hwnd, nullptr, FALSE);
         }
         return 0;
@@ -452,7 +453,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_APP_TAB) {
-        Zeigen(static_cast<int>(wp) % 3);
+        Zeigen(static_cast<int>(wp) % 4);
         return 0;
     }
     if (msg == WM_APP_TRAY) {
@@ -613,6 +614,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         switch (m_tab) {
         case 0: AlarmLogZeichnen(g, fw, fh); break;
         case 1: NetzwerkZeichnen(g, fw, fh); break;
+        case 2: AutostartZeichnen(g, fw, fh); break;
         default: EinstellungenZeichnen(g, fw, fh); break;
         }
         ScrollleisteZeichnen(g);
@@ -641,7 +643,7 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
 
     // Tabs oben rechts
     float x = breite - S(20);
-    for (int i = 2; i >= 0; --i) {
+    for (int i = 3; i >= 0; --i) {
         std::wstring name = kTabNamen[i];
         float tb = TextBreite(g, name, m_schrift.fett.get()) + S(32);
 
@@ -816,7 +818,8 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
     if (e.autostartOrt >= 0) {
         const bool aktiv = WatchdogEngine::AutostartIstAktiv(e.autostartOrt, e.autostartName);
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), aktiv ? L"Deaktivieren" : L"Wieder aktivieren",
-                           aktiv ? Gefahr : Sekundaer, Aktion::AutostartUmschalten, e.id) - S(8);
+                           aktiv ? Gefahr : Sekundaer, Aktion::AutostartUmschalten,
+                           static_cast<uint64_t>(e.autostartOrt), 0, e.autostartName) - S(8);
     }
     if (!e.pfad.empty())
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, e.id, 0, e.pfad) - S(8);
@@ -971,19 +974,83 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
 }
 
 // ---------------------------------------------------------------------------
-// Tab 3: Sensoren & Whitelist
+// Tab 3: Autostart-Übersicht
+// ---------------------------------------------------------------------------
+void MainWindow::AutostartZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24);
+    const float kopf = S(68);
+    size_t aktive = 0;
+    for (const auto& a : m_autostart) aktive += a.aktiv ? 1 : 0;
+
+    Text(g, L"Programme, die mit Windows starten", m_schrift.ueberschrift.get(), farbe::Text,
+         RectF(rand, kopf + S(18), breite - 2 * rand, S(26)));
+    Text(g, std::to_wstring(m_autostart.size()) + (m_autostart.size() == 1 ? L" Eintrag  ·  " : L" Einträge  ·  ") +
+                std::to_wstring(aktive) + L" aktiv  ·  Deaktivieren löscht nichts und ist jederzeit umkehrbar",
+         m_schrift.klein.get(), farbe::TextGedimmt, RectF(rand, kopf + S(46), breite - 2 * rand, S(20)));
+
+    m_listenRect = RectF(rand, kopf + S(80), breite - 2 * rand, std::max(S(40), hoehe - kopf - S(80) - S(18)));
+    const float kh = S(96), abstand = S(10);
+    m_inhaltHoehe = static_cast<float>(m_autostart.size()) * (kh + abstand);
+    m_scroll[2] = std::clamp(m_scroll[2], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+
+    static const wchar_t* const orte[] = {L"Nur du", L"Alle Benutzer", L"Alle Benutzer (32-Bit)", L"Dein Autostart-Ordner",
+                                          L"Gemeinsamer Autostart-Ordner"};
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+    for (size_t i = static_cast<size_t>(m_scroll[2] / (kh + abstand)); i < m_autostart.size(); ++i) {
+        float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[2];
+        if (y > m_listenRect.GetBottom()) break;
+        const AutostartEintrag& a = m_autostart[i];
+        RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
+        const bool vertraut = !a.ziel.empty() && m_whitelist.IstVertraut(a.ziel);
+        const uint32_t streifen = !a.aktiv ? farbe::Schlafend
+                                : vertraut || a.signatur.IstSigniert() ? farbe::Sicher : farbe::Warnung;
+        RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));
+        RundRahmen(g, karte, S(10), GdiFarbe(farbe::Rahmen), S(1));
+        RundFuellen(g, RectF(karte.X, karte.Y + S(14), S(4), karte.Height - S(28)), S(2), GdiFarbe(streifen));
+
+        const float x0 = karte.X + S(20), rechts = karte.GetRight() - S(16), zeile1 = karte.Y + S(14);
+        float knopfLinks = Knopf(g, rechts, zeile1 - S(3), a.aktiv ? L"Deaktivieren" : L"Wieder aktivieren",
+                                 a.aktiv ? Gefahr : Sekundaer, Aktion::AutostartUmschalten,
+                                 static_cast<uint64_t>(a.ort), 0, a.name) - S(8);
+        if (!a.ziel.empty())
+            knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, 0, 0, a.ziel) - S(8);
+
+        float x = x0;
+        const float nb = std::min(TextBreite(g, a.name, m_schrift.fett.get()) + S(2), std::max(S(60), knopfLinks - x0 - S(200)));
+        Text(g, a.name, m_schrift.fett.get(), a.aktiv ? farbe::Text : farbe::TextGedimmt, RectF(x, zeile1, nb, S(22)));
+        x += nb + S(12);
+        auto abzeichenWennPlatz = [&](const std::wstring& t, uint32_t f) {
+            if (x + TextBreite(g, t, m_schrift.badge.get()) + S(18) > knopfLinks - S(4)) return;
+            x += Abzeichen(g, x, zeile1, t, f) + S(6);
+        };
+        if (!a.aktiv) abzeichenWennPlatz(L"Deaktiviert", farbe::Schlafend);
+        abzeichenWennPlatz(SignaturAbzeichen(a.signatur), SignaturFarbe(a.signatur));
+
+        Text(g, a.befehl, m_schrift.klein.get(), Mischen(farbe::Text, farbe::TextGedimmt, 0.45f),
+             RectF(x0, karte.Y + S(44), rechts - x0, S(18)), true);
+        std::wstring ort = orte[a.ort];
+        if (a.ort == 1 || a.ort == 2 || a.ort == 4) ort += L"  ·  Ändern braucht Administratorrechte";
+        Text(g, ort, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, karte.Y + S(66), rechts - x0, S(18)));
+    }
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+// ---------------------------------------------------------------------------
+// Tab 4: Sensoren & Whitelist
 // ---------------------------------------------------------------------------
 void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     const float rand = S(24);
     const float kopf = S(68);
     m_listenRect = RectF(rand, kopf + S(1), breite - 2 * rand, hoehe - kopf - S(1));
-    m_scroll[2] = std::clamp(m_scroll[2], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    m_scroll[3] = std::clamp(m_scroll[3], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
     g.SetClip(m_listenRect);
     m_listeGeclippt = true;
 
     const float b = m_listenRect.Width - S(16);
     const float x0 = m_listenRect.X;
-    float y = m_listenRect.Y + S(18) - m_scroll[2];
+    float y = m_listenRect.Y + S(18) - m_scroll[3];
     const Einstellungen e = m_whitelist.HoleEinstellungen();
 
     struct Zeile { const wchar_t* titel; const wchar_t* text; bool an; Aktion a; uint64_t id; };
@@ -1081,7 +1148,7 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
          farbe::TextGedimmt, RectF(x0, y, b, S(20)), true);
     y += S(40);
 
-    m_inhaltHoehe = y + m_scroll[2] - m_listenRect.Y;
+    m_inhaltHoehe = y + m_scroll[3] - m_listenRect.Y;
     g.ResetClip();
     m_listeGeclippt = false;
 }
@@ -1135,6 +1202,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Tab:
         m_tab = static_cast<int>(b.id);
         if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
+        if (m_tab == 2) AutostartListeLaden();
         break;
     case Aktion::PauseUmschalten:
         PauseSetzen(!m_engine.IstPausiert());
@@ -1149,7 +1217,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
         log::Info(L"Alarm-Log geleert.");
         break;
     case Aktion::AutostartUmschalten:
-        AutostartUmschalten(b.id);
+        AutostartUmschalten(static_cast<int>(b.id), b.text);
         break;
     case Aktion::OrdnerOeffnen:
         ImExplorerZeigen(b.text);
@@ -1242,6 +1310,7 @@ void MainWindow::PauseSetzen(bool pausiert) {
 void MainWindow::EreignisseAbholen() {
     auto neu = m_engine.NeueEreignisseHolen();
     if (neu.empty()) return;
+    if (m_tab == 2) AutostartListeLaden();
 
     size_t neueAlarme = 0;
     for (auto& e : neu) {
@@ -1277,11 +1346,15 @@ void MainWindow::EreignisseAbholen() {
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
-void MainWindow::AutostartUmschalten(uint64_t ereignisId) {
-    auto it = std::find_if(m_ereignisse.begin(), m_ereignisse.end(), [&](const Ereignis& e) { return e.id == ereignisId; });
-    if (it == m_ereignisse.end() || it->autostartOrt < 0) return;
-    const int ort = it->autostartOrt;          // Kopien: während der Rückfrage kann sich die Liste ändern
-    const std::wstring name = it->autostartName;
+void MainWindow::AutostartListeLaden() {
+    m_autostart = WatchdogEngine::AutostartListe();
+    std::sort(m_autostart.begin(), m_autostart.end(), [](const AutostartEintrag& a, const AutostartEintrag& b) {
+        if (a.aktiv != b.aktiv) return a.aktiv;
+        return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+}
+
+void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
     const bool aktiv = WatchdogEngine::AutostartIstAktiv(ort, name);
     if (aktiv) {
         std::wstring frage = L"Soll der Autostart-Eintrag „" + name + L"“ deaktiviert werden?\n\n"
@@ -1291,6 +1364,7 @@ void MainWindow::AutostartUmschalten(uint64_t ereignisId) {
     std::wstring fehler;
     if (!WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler))
         MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
+    if (m_tab == 2) AutostartListeLaden();
 }
 
 void MainWindow::VerlaufLaden() {
@@ -1367,6 +1441,7 @@ void MainWindow::Zeigen(int tab) {
     if (tab >= 0) {
         m_tab = tab;
         if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
+        if (m_tab == 2) AutostartListeLaden();
     }
     if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
     else ShowWindow(m_hwnd, SW_SHOW);

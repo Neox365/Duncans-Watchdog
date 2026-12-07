@@ -60,6 +60,7 @@ private:
     void AlarmLogZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void EreignisKarteZeichnen(Gdiplus::Graphics& g, const Ereignis& e, const Gdiplus::RectF& karte);
     void NetzwerkZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void AutostartZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void EinstellungenZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
 
@@ -81,7 +82,8 @@ private:
     void EreignisseAbholen();
     void VerlaufLaden();          // data\verlauf.json – Funde überleben Neustarts
     void VerlaufSpeichern() const;
-    void AutostartUmschalten(uint64_t ereignisId);
+    void AutostartUmschalten(int ort, const std::wstring& name);
+    void AutostartListeLaden();
     void ZustandAktualisieren();
     HundZustand ZustandBerechnen() const;
     void PauseSetzen(bool pausiert);
@@ -113,7 +115,7 @@ private:
     UINT m_dpi = 96;
     Schriften m_schrift;
     int m_tab = 0;
-    float m_scroll[3] = {};
+    float m_scroll[4] = {};
     float m_inhaltHoehe = 0;
     Gdiplus::RectF m_listenRect;
     Gdiplus::RectF m_daumen;     // Scrollleisten-Daumen
@@ -131,6 +133,7 @@ private:
     size_t m_ereignisseGesamt = 0;
     std::vector<NetzProzess> m_netz;
     SYSTEMTIME m_netzZeit{};
+    std::vector<AutostartEintrag> m_autostart;
 
     HundZustand m_zustand = HundZustand::Wachsam;
     RECT m_hundRect{};                  // Lage des großen Hundes (leer = nicht sichtbar)
