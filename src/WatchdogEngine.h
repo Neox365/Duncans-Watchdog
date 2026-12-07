@@ -82,6 +82,15 @@ struct AutostartEintrag {
     bool aktiv = true;
 };
 
+// Ein Programm, das auf Verbindungen aus dem Netz wartet
+struct Lauscher {
+    DWORD pid = 0;
+    uint16_t port = 0;
+    std::wstring name, pfad;
+    SignaturInfo signatur;
+    bool vertraut = false;
+};
+
 class WatchdogEngine {
 public:
     explicit WatchdogEngine(WhitelistManager& whitelist);
@@ -105,6 +114,7 @@ public:
     // Aktuelle Liste der Programme mit Internetverbindungen.
     std::vector<NetzProzess> NetzwerkSchnappschuss() const;
     void NetzwerkJetztAktualisieren();
+    std::vector<Lauscher> LauscherSchnappschuss() const;
 
     // Läuft der Prozess mit dieser PID noch (laut letztem Snapshot)?
     bool ProzessLaeuft(DWORD pid) const;
@@ -170,6 +180,7 @@ private:
 
     mutable std::mutex m_netzMutex;
     std::vector<NetzProzess> m_netz;
+    std::vector<Lauscher> m_lauscher;
     std::unordered_map<DWORD, std::wstring> m_pidPfadCache; // nur im Netzwerk-Thread
 
     std::jthread m_autostartThread;

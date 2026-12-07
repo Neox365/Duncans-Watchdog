@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DuncansWatchdog VERSION 0.1.6 LANGUAGES CXX RC)
+project(DuncansWatchdog VERSION 0.1.7 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "Duncan's Watchdog wird mit MSVC (Visual Studio) gebaut.")
@@ -42,6 +42,8 @@ add_executable(DuncansWatchdog WIN32
     src/WatchdogEngine.cpp
     src/DogGraphics.h
     src/DogGraphics.cpp
+    src/Geraete.h
+    src/Geraete.cpp
     src/Hash.h
     src/Hash.cpp
     src/Verstecke.h

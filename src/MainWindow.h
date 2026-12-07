@@ -37,7 +37,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -69,6 +69,7 @@ private:
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
     void DetailsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void DetailsOeffnen(uint64_t ereignisId);
+    void LauscherZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
 
     // Bausteine
@@ -145,6 +146,8 @@ private:
     size_t m_lernSeite = 0;
     struct Details { Ereignis e; std::wstring sha, groesse, erstellt, geaendert; };
     std::optional<Details> m_details;
+    bool m_zeigeLauscher = false;
+    std::wstring m_geraete; // "Mikrofon: x.exe" – leer, wenn nichts aufnimmt
     std::vector<NetzProzess> m_netz;
     SYSTEMTIME m_netzZeit{};
     std::vector<AutostartEintrag> m_autostart;

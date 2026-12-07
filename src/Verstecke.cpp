@@ -73,6 +73,49 @@ std::optional<VersteckStand> DiensteLesen() {
     return r;
 }
 
+// Aktive Zeilen der hosts-Datei und die Proxy-Einstellungen des Benutzers
+std::optional<VersteckStand> NetzLesen() {
+    wchar_t pfad[MAX_PATH] = {};
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\drivers\\etc\\hosts", pfad, MAX_PATH);
+    HANDLE f = CreateFileW(pfad, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    std::string inhalt;
+    if (f != INVALID_HANDLE_VALUE) {
+        char b[4096];
+        DWORD n = 0;
+        while (inhalt.size() < 4 * 1024 * 1024 && ReadFile(f, b, sizeof(b), &n, nullptr) && n) inhalt.append(b, n);
+        CloseHandle(f);
+    } else if (GetLastError() != ERROR_FILE_NOT_FOUND) {
+        return std::nullopt;
+    }
+    VersteckStand r;
+    size_t start = 0, anzahl = 0;
+    while (start < inhalt.size() && anzahl < 500) {
+        size_t ende = inhalt.find('\n', start);
+        if (ende == std::string::npos) ende = inhalt.size();
+        std::string zeile = inhalt.substr(start, ende - start);
+        start = ende + 1;
+        zeile = zeile.substr(0, zeile.find('#'));
+        std::wstring text;
+        for (wchar_t z : AusUtf8(zeile)) { // Leerraum vereinheitlichen
+            const bool leer = z == L' ' || z == L'\t' || z == L'\r';
+            if (!leer) text += z;
+            else if (!text.empty() && text.back() != L' ') text += L' ';
+        }
+        while (!text.empty() && text.back() == L' ') text.pop_back();
+        if (text.empty()) continue;
+        r[L"hosts: " + text] = {text, pfad};
+        ++anzahl;
+    }
+
+    const wchar_t* inet = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    DWORD an = 0, g = sizeof(an);
+    RegGetValueW(HKEY_CURRENT_USER, inet, L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &an, &g);
+    r[L"Proxy aktiv"] = {an ? L"ja" : L"nein", L""};
+    r[L"Proxy-Server"] = {RegText(HKEY_CURRENT_USER, inet, L"ProxyServer"), L""};
+    r[L"Proxy-Skript"] = {RegText(HKEY_CURRENT_USER, inet, L"AutoConfigURL"), L""};
+    return r;
+}
+
 // Kleiner RAII-Helfer für COM-Zeiger und BSTR
 template <typename T> struct Com {
     T* p = nullptr;
@@ -171,6 +214,7 @@ std::optional<VersteckStand> VersteckLesen(Versteck v) {
     switch (v) {
     case Versteck::Aufgaben: return AufgabenLesen();
     case Versteck::Dienste:  return DiensteLesen();
+    case Versteck::Netzeinstellungen: return NetzLesen();
     default: {
         VersteckStand r;
         RunOnceLesen(r, HKEY_CURRENT_USER, 0, L"HKCU: ");

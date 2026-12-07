@@ -2,6 +2,7 @@
 // Sensoren & Whitelist, System-Tray und Benachrichtigungen.
 #include "MainWindow.h"
 #include "Common.h"
+#include "Geraete.h"
 #include "Hash.h"
 #include "Json.h"
 #include "Log.h"
@@ -442,6 +443,16 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_TIMER:
         if (wp == kTimerHund) HundAnimieren();
+        if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd)) {
+            m_geraete.clear();
+            for (const auto& [art, name] : {std::pair{L"microphone", L"Mikrofon: "}, std::pair{L"webcam", L"Kamera: "}}) {
+                const auto apps = GeraetInBenutzung(art);
+                if (apps.empty()) continue;
+                if (!m_geraete.empty()) m_geraete += L"   ";
+                m_geraete += name + apps.front();
+                if (apps.size() > 1) m_geraete += L" +" + std::to_wstring(apps.size() - 1);
+            }
+        }
         if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd))
             InvalidateRect(m_hwnd, nullptr, FALSE); // Zeitangaben und "Prozess beenden"-Knöpfe aktuell halten
         return 0;
@@ -802,7 +813,9 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     cx += Abzeichen(g, cx, cy, std::to_wstring(m_ereignisseGesamt) + (m_ereignisseGesamt == 1 ? L" Ereignis" : L" Ereignisse"),
                     farbe::Akzent) + S(8);
     cx += Abzeichen(g, cx, cy, std::to_wstring(alarme) + (alarme == 1 ? L" Alarm" : L" Alarme"), farbe::Alarm) + S(8);
-    Abzeichen(g, cx, cy, std::to_wstring(warnungen) + (warnungen == 1 ? L" Warnung" : L" Warnungen"), farbe::Warnung);
+    cx += Abzeichen(g, cx, cy, std::to_wstring(warnungen) + (warnungen == 1 ? L" Warnung" : L" Warnungen"), farbe::Warnung) + S(8);
+    if (!m_geraete.empty() && textRechts - cx > S(80))
+        Text(g, L"● " + m_geraete, m_schrift.badge.get(), farbe::Alarm, RectF(cx, cy, textRechts - cx, S(22)));
 
     // --- Liste der Funde --------------------------------------------------------
     float ly = karte.GetBottom() + S(22);
@@ -947,8 +960,15 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         if (p.IstAuffaellig()) ++auffaellig;
     }
 
+    float kr = Knopf(g, breite - rand, kopf + S(20), L"Lauschende Ports", m_zeigeLauscher ? Primaer : Sekundaer,
+                     Aktion::NetzAnsicht, 1) - S(6);
+    Knopf(g, kr, kopf + S(20), L"Verbindungen", m_zeigeLauscher ? Sekundaer : Primaer, Aktion::NetzAnsicht, 0);
+    if (m_zeigeLauscher) {
+        LauscherZeichnen(g, breite, hoehe);
+        return;
+    }
     Text(g, L"Programme mit Internetverbindungen", m_schrift.ueberschrift.get(), farbe::Text,
-         RectF(rand, kopf + S(18), breite - 2 * rand, S(26)));
+         RectF(rand, kopf + S(18), S(500), S(26)));
 
     std::wstring unter;
     uint32_t unterFarbe = farbe::TextGedimmt;
@@ -1051,6 +1071,40 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         }
         if (gezeigt < ziele.size())
             Abzeichen(g, cx, cy, L"+" + std::to_wstring(ziele.size() - gezeigt) + L" weitere", farbe::Akzent);
+    }
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+void MainWindow::LauscherZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24), kopf = S(68);
+    const auto liste = m_engine.LauscherSchnappschuss();
+    Text(g, L"Wer wartet auf Verbindungen?", m_schrift.ueberschrift.get(), farbe::Text, RectF(rand, kopf + S(18), S(500), S(26)));
+    Text(g, std::to_wstring(liste.size()) + L" offene TCP-Ports  ·  nur auf 127.0.0.1 lauschende sind ausgeblendet",
+         m_schrift.klein.get(), farbe::TextGedimmt, RectF(rand, kopf + S(46), breite - 2 * rand, S(20)));
+
+    m_listenRect = RectF(rand, kopf + S(80), breite - 2 * rand, std::max(S(40), hoehe - kopf - S(80) - S(18)));
+    const float kh = S(62), abstand = S(8);
+    m_inhaltHoehe = static_cast<float>(liste.size()) * (kh + abstand);
+    m_scroll[1] = std::clamp(m_scroll[1], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+    for (size_t i = static_cast<size_t>(m_scroll[1] / (kh + abstand)); i < liste.size(); ++i) {
+        float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[1];
+        if (y > m_listenRect.GetBottom()) break;
+        const Lauscher& l = liste[i];
+        RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
+        const uint32_t streifen = l.vertraut ? farbe::Sicher : l.signatur.IstSigniert() ? farbe::Akzent : farbe::Warnung;
+        RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));
+        RundFuellen(g, RectF(karte.X, karte.Y + S(12), S(4), karte.Height - S(24)), S(2), GdiFarbe(streifen));
+        const float x0 = karte.X + S(20);
+        float knopfLinks = karte.GetRight() - S(14);
+        if (!l.pfad.empty())
+            knopfLinks = Knopf(g, knopfLinks, karte.Y + S(17), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, 0, 0, l.pfad) - S(10);
+        Text(g, std::to_wstring(l.port), m_schrift.ueberschrift.get(), farbe::Akzent, RectF(x0, karte.Y, S(70), kh));
+        Text(g, l.name, m_schrift.fett.get(), farbe::Text, RectF(x0 + S(80), karte.Y + S(9), knopfLinks - x0 - S(80), S(22)));
+        Text(g, l.pfad.empty() ? L"PID " + std::to_wstring(l.pid) : l.pfad, m_schrift.klein.get(), farbe::TextGedimmt,
+             RectF(x0 + S(80), karte.Y + S(33), knopfLinks - x0 - S(80), S(20)), true);
     }
     g.ResetClip();
     m_listeGeclippt = false;
@@ -1413,6 +1467,10 @@ void MainWindow::Klicken(const Klickbereich& b) {
         break;
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
+        break;
+    case Aktion::NetzAnsicht:
+        m_zeigeLauscher = b.id == 1;
+        m_scroll[1] = 0;
         break;
     case Aktion::DetailsZeigen:
         DetailsOeffnen(b.id);

@@ -726,6 +726,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             {Versteck::RunOnce, L"runonce", L"RunOnce-Eintrag"},
             {Versteck::Aufgaben, L"aufgaben", L"geplante Aufgabe"},
             {Versteck::Dienste, L"dienste", L"Dienst/Treiber"},
+            {Versteck::Netzeinstellungen, L"netzeinstellungen", L"Netzwerk-Einstellung"},
         };
         bool speichern = false;
         for (const auto& art : arten) {
@@ -744,11 +745,17 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 Ereignis e;
                 e.kategorie = Kategorie::Autostart;
                 e.pfad = eintrag.ziel;
-                e.signatur = SignaturPruefen(eintrag.ziel);
+                if (art.art != Versteck::Netzeinstellungen) e.signatur = SignaturPruefen(eintrag.ziel);
                 const bool signiert = e.signatur.IstSigniert();
                 // Signierte Änderungen sind meist Updates; Neues ohne Signatur ist ein Alarm
                 e.schwere = vorher ? (signiert ? Schwere::Info : Schwere::Alarm)
                                    : (signiert ? Schwere::Warnung : Schwere::Alarm);
+                if (art.art == Versteck::Netzeinstellungen) {
+                    if (eintrag.wert.empty() || eintrag.wert == L"nein") continue; // Proxy abgeschaltet ist harmlos
+                    e.kategorie = Kategorie::Netzwerk;
+                    e.schwere = Schwere::Warnung;
+                    e.signatur = {};
+                }
                 e.titel = std::wstring(vorher ? L"Geändert: " : L"Neu: ") + art.was + L" " + name;
                 e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert);
                 Melden(std::move(e));
@@ -975,6 +982,7 @@ void WatchdogEngine::NetzwerkSchleife(std::stop_token st) {
         } else if (warAktiv) {
             std::lock_guard lock(m_netzMutex);
             m_netz.clear();
+            m_lauscher.clear();
             if (m_fenster) PostMessageW(m_fenster, WM_APP_NETZWERK, 0, 0);
         }
         warAktiv = aktiv;
@@ -987,13 +995,17 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
     struct Roh { DWORD pid; std::wstring ip; uint16_t port; uint16_t lokal; };
     std::vector<Roh> roh;
     std::set<std::pair<DWORD, uint16_t>> lauschend; // (PID, Port) – eingehende Verbindungen ausfiltern
+    std::set<std::pair<uint16_t, DWORD>> offen;     // (Port, PID) – von außen erreichbar (nicht nur 127.0.0.1)
 
     static thread_local std::vector<BYTE> puffer4, puffer6;
     if (TabelleHolen<MIB_TCPTABLE_OWNER_PID>(AF_INET, puffer4)) {
         auto* t = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(puffer4.data());
         for (DWORD i = 0; i < t->dwNumEntries; ++i)
-            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN)
-                lauschend.insert({t->table[i].dwOwningPid, ntohs(static_cast<u_short>(t->table[i].dwLocalPort))});
+            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN) {
+                const uint16_t port = ntohs(static_cast<u_short>(t->table[i].dwLocalPort));
+                lauschend.insert({t->table[i].dwOwningPid, port});
+                if (reinterpret_cast<const BYTE*>(&t->table[i].dwLocalAddr)[0] != 127) offen.insert({port, t->table[i].dwOwningPid});
+            }
         for (DWORD i = 0; i < t->dwNumEntries; ++i) {
             const auto& z = t->table[i];
             if (z.dwState != MIB_TCP_STATE_ESTAB && z.dwState != MIB_TCP_STATE_SYN_SENT) continue;
@@ -1008,8 +1020,12 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
     if (TabelleHolen<MIB_TCP6TABLE_OWNER_PID>(AF_INET6, puffer6)) {
         auto* t = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(puffer6.data());
         for (DWORD i = 0; i < t->dwNumEntries; ++i)
-            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN)
-                lauschend.insert({t->table[i].dwOwningPid, ntohs(static_cast<u_short>(t->table[i].dwLocalPort))});
+            if (t->table[i].dwState == MIB_TCP_STATE_LISTEN) {
+                const uint16_t port = ntohs(static_cast<u_short>(t->table[i].dwLocalPort));
+                lauschend.insert({t->table[i].dwOwningPid, port});
+                static const BYTE lokal[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+                if (memcmp(t->table[i].ucLocalAddr, lokal, 16) != 0) offen.insert({port, t->table[i].dwOwningPid});
+            }
         for (DWORD i = 0; i < t->dwNumEntries; ++i) {
             const auto& z = t->table[i];
             if (z.dwState != MIB_TCP_STATE_ESTAB && z.dwState != MIB_TCP_STATE_SYN_SENT) continue;
@@ -1029,6 +1045,21 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
         auto& g = gruppen[r.pid];
         g.pid = r.pid;
         g.verbindungen.push_back({r.ip, r.port, r.lokal});
+    }
+
+    // Lauschende Ports
+    std::vector<Lauscher> lauscher;
+    std::set<DWORD> lauschPids;
+    for (const auto& [port, pid] : offen) {
+        lauschPids.insert(pid);
+        Lauscher l;
+        l.pid = pid;
+        l.port = port;
+        l.pfad = pid == 4 ? std::wstring() : ProzessPfad(pid);
+        l.name = pid == 4 ? std::wstring(L"Windows (System)") : l.pfad.empty() ? std::wstring(L"Unbekannter Prozess") : DateiName(l.pfad);
+        l.signatur = SignaturPruefen(l.pfad);
+        l.vertraut = pid == 4 || (!l.pfad.empty() && (IstSystemPfad(Klein(l.pfad)) || m_whitelist.IstVertraut(l.pfad)));
+        lauscher.push_back(std::move(l));
     }
 
     // PID -> Pfad zwischenspeichern; Einträge toter PIDs verwerfen
@@ -1092,8 +1123,19 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
                             a.verbindungen[j].zielPort != b.verbindungen[j].zielPort;
         }
         if (geaendert) m_netz = std::move(liste);
+        bool anders = lauscher.size() != m_lauscher.size();
+        for (size_t i = 0; !anders && i < lauscher.size(); ++i)
+            anders = lauscher[i].pid != m_lauscher[i].pid || lauscher[i].port != m_lauscher[i].port ||
+                     lauscher[i].vertraut != m_lauscher[i].vertraut;
+        if (anders) m_lauscher = std::move(lauscher);
+        geaendert = geaendert || anders;
     }
     if (geaendert && m_fenster) PostMessageW(m_fenster, WM_APP_NETZWERK, 0, 0);
+}
+
+std::vector<Lauscher> WatchdogEngine::LauscherSchnappschuss() const {
+    std::lock_guard lock(m_netzMutex);
+    return m_lauscher;
 }
 
 std::vector<NetzProzess> WatchdogEngine::NetzwerkSchnappschuss() const {
