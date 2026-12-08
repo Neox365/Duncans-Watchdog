@@ -24,7 +24,15 @@ public:
 
 private:
     std::wstring AufgabeFinden(const std::wstring& pfad, const std::wstring& befehl);
-    std::unordered_map<DWORD, std::pair<std::wstring, DWORD>> m_bekannt;
+    struct Bekannt {
+        std::wstring name;
+        DWORD eltern = 0;
+        ULONGLONG start = 0; // Startzeit – entlarvt wiederverwendete Prozessnummern
+    };
+    ULONGLONG Startzeit(DWORD pid, bool neuLesen);
+    std::unordered_map<DWORD, Bekannt> m_bekannt;
+    std::unordered_map<DWORD, ULONGLONG> m_startzeiten;
+    ULONGLONG m_startzeitenStand = 0;
     std::map<std::wstring, std::wstring> m_aufgaben; // Name -> "programm argumente"
     ULONGLONG m_aufgabenStand = 0;
 };

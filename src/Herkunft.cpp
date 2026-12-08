@@ -7,19 +7,49 @@
 #include <winsvc.h>
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 namespace wd {
 
 namespace {
 
-ULONGLONG Startzeit(DWORD pid) {
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!h) return 0;
-    FILETIME a{}, e{}, k{}, u{};
-    const BOOL ok = GetProcessTimes(h, &a, &e, &k, &u);
-    CloseHandle(h);
-    return ok ? (static_cast<ULONGLONG>(a.dwHighDateTime) << 32) | a.dwLowDateTime : 0;
+// Startzeiten aller Prozesse, auch der geschützten (die sich nicht öffnen lassen)
+std::unordered_map<DWORD, ULONGLONG> AlleStartzeiten() {
+    using Fn = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    static const auto abfrage = reinterpret_cast<Fn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation")));
+    std::unordered_map<DWORD, ULONGLONG> r;
+    if (!abfrage) return r;
+    std::vector<BYTE> puffer(1 << 20);
+    ULONG n = 0;
+    constexpr ULONG SystemProcessInformation = 5;
+    LONG status = 0;
+    for (int versuch = 0; versuch < 4; ++versuch) {
+        status = abfrage(SystemProcessInformation, puffer.data(), static_cast<ULONG>(puffer.size()), &n);
+        if (status >= 0) break;
+        puffer.resize(static_cast<size_t>(n) + (1 << 16));
+    }
+    if (status < 0) return r;
+    // Feste Lage im 64-Bit-Satz: nächster Satz +0, Startzeit +32, Prozessnummer +80
+    static_assert(sizeof(void*) == 8);
+    for (size_t ab = 0; ab + 88 <= puffer.size();) {
+        ULONG weiter = 0;
+        ULONGLONG start = 0, pid = 0;
+        memcpy(&weiter, puffer.data() + ab, sizeof(weiter));
+        memcpy(&start, puffer.data() + ab + 32, sizeof(start));
+        memcpy(&pid, puffer.data() + ab + 80, sizeof(pid));
+        r[static_cast<DWORD>(pid)] = start;
+        if (!weiter) break;
+        ab += weiter;
+    }
+    return r;
+}
+
+// Deren Elternprozess ist längst beendet – die gemerkte Nummer gehört dann jemand anderem
+bool IstWurzel(const std::wstring& name) {
+    const std::wstring n = Klein(name);
+    return n == L"wininit.exe" || n == L"winlogon.exe" || n == L"explorer.exe" || n == L"smss.exe" || n == L"csrss.exe";
 }
 
 std::wstring Befehlszeile(DWORD pid) {
@@ -69,7 +99,20 @@ std::wstring DienstIn(DWORD pid) {
 
 void HerkunftErmittler::Merken(DWORD pid, const std::wstring& name, DWORD elternPid) {
     if (m_bekannt.size() > 8000) m_bekannt.clear();
-    m_bekannt[pid] = {name, elternPid};
+    Bekannt& b = m_bekannt[pid];
+    if (b.name == name && b.eltern == elternPid && b.start) return; // schon bekannt
+    b = {name, elternPid, Startzeit(pid, false)};
+}
+
+ULONGLONG HerkunftErmittler::Startzeit(DWORD pid, bool neuLesen) {
+    auto it = m_startzeiten.find(pid);
+    const ULONGLONG alter = GetTickCount64() - m_startzeitenStand;
+    if (neuLesen || !m_startzeitenStand || alter > 2000 || (it == m_startzeiten.end() && alter > 200)) {
+        m_startzeiten = AlleStartzeiten();
+        m_startzeitenStand = GetTickCount64();
+        it = m_startzeiten.find(pid);
+    }
+    return it == m_startzeiten.end() ? 0 : it->second;
 }
 
 std::wstring HerkunftErmittler::AufgabeFinden(const std::wstring& pfad, const std::wstring& befehl) {
@@ -112,15 +155,19 @@ Herkunft HerkunftErmittler::Ermitteln(DWORD pid, const std::wstring& name, DWORD
     std::vector<std::wstring> kette{name};
     std::wstring elternName;
     DWORD kind = pid, eltern = elternPid;
-    for (int i = 0; i < 6 && eltern > 4 && eltern != kind; ++i) {
+    std::wstring kindName = name;
+    ULONGLONG zeitKind = Startzeit(pid, true);
+    for (int i = 0; i < 6 && eltern > 4 && eltern != kind && !IstWurzel(kindName); ++i) {
         auto it = m_bekannt.find(eltern);
         if (it == m_bekannt.end()) break;
-        const ULONGLONG zeitKind = Startzeit(kind), zeitEltern = Startzeit(eltern);
+        const ULONGLONG zeitEltern = it->second.start;
         if (zeitKind && zeitEltern && zeitEltern > zeitKind) break; // PID wurde wiederverwendet
-        kette.push_back(it->second.first);
-        if (i == 0) elternName = it->second.first;
+        kette.push_back(it->second.name);
+        if (i == 0) elternName = it->second.name;
         kind = eltern;
-        eltern = it->second.second;
+        kindName = it->second.name;
+        zeitKind = zeitEltern;
+        eltern = it->second.eltern;
     }
     std::reverse(kette.begin(), kette.end());
     for (size_t i = 0; i < kette.size(); ++i) h.kette += (i ? L" → " : L"") + kette[i];
