@@ -153,13 +153,14 @@ public:
 
     static std::vector<AutostartEintrag> AutostartListe(); // Aufrufer-Thread braucht COM
     static bool AutostartIstAktiv(int ort, const std::wstring& name);
-    static bool AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler);
+    static bool AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler, bool protokoll = true);
 
 private:
     void AutostartSchleife(std::stop_token st);
     void ProzessSchleife(std::stop_token st);
     void NetzwerkSchleife(std::stop_token st);
 
+    void SiegelMelden(const std::wstring& datei);
     void GeraetePruefen();   // Mikrofon- und Kamerazugriffe unbekannter Programme
     void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
     HerkunftErmittler m_herkunft; // nur im Prozess-Thread

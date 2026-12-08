@@ -71,6 +71,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     TrayHinzufuegen();
     ZustandAktualisieren();
     SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
+    if (e.updateHinweis) UpdateStarten(false);
 
     if (!imTrayStarten && !e.einrichtungErledigt) {
         for (const auto& p : m_engine.UnbekannteProgramme()) m_lernen.emplace_back(p, false);
@@ -595,8 +596,10 @@ void MainWindow::Klicken(const Klickbereich& b) {
             if (!WhitelistManager::MitWindowsStartenAnwenden(!e.mitWindowsStarten))
                 MessageBoxW(m_hwnd, L"Der Autostart-Eintrag konnte nicht geändert werden.", L"Duncan's Watchdog", MB_ICONWARNING);
             e.mitWindowsStarten = WhitelistManager::MitWindowsStartenAktiv();
-        } else {
+        } else if (b.id == 1) {
             e.benachrichtigungen = !e.benachrichtigungen;
+        } else {
+            e.updateHinweis = !e.updateHinweis;
         }
         m_whitelist.SetzeEinstellungen(e);
         break;
@@ -729,7 +732,29 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
         if (MessageBoxW(m_hwnd, frage.c_str(), L"Autostart deaktivieren", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     }
     std::wstring fehler;
-    const bool geklappt = WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler);
+    bool geklappt = WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler);
+    if (!geklappt && (ort == 1 || ort == 2 || ort == 4) && name.find(L'"') == std::wstring::npos &&
+        MessageBoxW(m_hwnd, L"Dieser Eintrag gilt für alle Benutzer. Jetzt mit Administratorrechten ändern?", L"Autostart",
+                    MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        // Ein zweiter, kurzlebiger Prozess ändert nur diesen einen Vermerk
+        const std::wstring argumente = L"--autostart " + std::to_wstring(ort) + (aktiv ? L" 0 \"" : L" 1 \"") + name + L"\"";
+        const std::wstring exe = EigenerExePfad();
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.hwnd = m_hwnd;
+        sei.lpVerb = L"runas";
+        sei.lpFile = exe.c_str();
+        sei.lpParameters = argumente.c_str();
+        if (ShellExecuteExW(&sei) && sei.hProcess) {
+            WaitForSingleObject(sei.hProcess, 15000);
+            DWORD code = 1;
+            GetExitCodeProcess(sei.hProcess, &code);
+            CloseHandle(sei.hProcess);
+            geklappt = code == 0;
+        }
+        if (!geklappt) fehler = L"Die Änderung mit Administratorrechten hat nicht geklappt.";
+    }
     if (!geklappt) MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
     if (m_tab == 2) AutostartListeLaden();
     if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
@@ -762,6 +787,8 @@ void MainWindow::UpdateFertig() {
     } else {
         m_update = m_threadInfo;
         m_updateMeldung = m_update.meldung;
+        if (m_update.neuer && !IsWindowVisible(m_hwnd))
+            Benachrichtigen(L"Neue Fährte", L"Version " + m_update.version + L" ist da – unter „Hilfe“ holen.", false);
     }
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }

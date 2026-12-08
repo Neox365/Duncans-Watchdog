@@ -10,9 +10,25 @@
 #include "WhitelistManager.h"
 
 #include <objbase.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 
 int WINAPI wWinMain(HINSTANCE instanz, HINSTANCE, PWSTR befehlszeile, int) {
+    // Helfer-Modus (mit Administratorrechten): --autostart <Ort 1|2|4> <0|1> "Name"
+    if (befehlszeile && wcsncmp(befehlszeile, L"--autostart ", 12) == 0) {
+        int anzahl = 0;
+        wchar_t** teile = CommandLineToArgvW(befehlszeile, &anzahl);
+        int code = 1;
+        if (teile && anzahl == 4) {
+            const int ort = _wtoi(teile[1]);
+            std::wstring fehler;
+            if ((ort == 1 || ort == 2 || ort == 4) &&
+                wd::WatchdogEngine::AutostartSetzen(ort, teile[3], _wtoi(teile[2]) == 1, fehler, false))
+                code = 0;
+        }
+        LocalFree(teile);
+        return code;
+    }
     const bool imTray = befehlszeile && wcsstr(befehlszeile, L"--tray") != nullptr;
 
     // Nur eine Instanz: eine zweite holt das vorhandene Fenster nach vorne

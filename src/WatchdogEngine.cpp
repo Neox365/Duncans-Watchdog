@@ -444,7 +444,7 @@ bool WatchdogEngine::AutostartIstAktiv(int ort, const std::wstring& name) {
     return (daten[0] & 1) == 0;
 }
 
-bool WatchdogEngine::AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler) {
+bool WatchdogEngine::AutostartSetzen(int ort, const std::wstring& name, bool aktiv, std::wstring& fehler, bool protokoll) {
     HKEY key = nullptr;
     LSTATUS r = RegCreateKeyExW(FreigabeWurzel(ort), FreigabeSchluessel(ort).c_str(), 0, nullptr, 0,
                                 KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr);
@@ -461,7 +461,7 @@ bool WatchdogEngine::AutostartSetzen(int ort, const std::wstring& name, bool akt
                      : L"Der Eintrag konnte nicht geändert werden (Fehler " + std::to_wstring(r) + L").";
         return false;
     }
-    log::Warnung((aktiv ? L"Autostart wieder aktiviert: " : L"Autostart deaktiviert: ") + name);
+    if (protokoll) log::Warnung((aktiv ? L"Autostart wieder aktiviert: " : L"Autostart deaktiviert: ") + name);
     return true;
 }
 
@@ -771,6 +771,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
         }
         if (speichern && !json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
     };
+    SiegelMelden(m_whitelist.BeimStartGeaendert());
     versteckePruefen(true);
     ULONGLONG naechstePruefung = GetTickCount64() + kVersteckTakt;
 
@@ -780,6 +781,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
         DWORD r = WaitForMultipleObjects(static_cast<DWORD>(warten.size()), warten.data(), FALSE, warteZeit);
         if (r == WAIT_OBJECT_0 || r == WAIT_FAILED || st.stop_requested()) break;
         if (r == WAIT_TIMEOUT) {
+            SiegelMelden(m_whitelist.VonAussenGeaendert());
             versteckePruefen(false);
             naechstePruefung = GetTickCount64() + kVersteckTakt;
             continue;
@@ -876,6 +878,17 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         basisGueltig = true;
     }
     CoUninitialize();
+}
+
+void WatchdogEngine::SiegelMelden(const std::wstring& datei) {
+    if (datei.empty()) return;
+    Ereignis e;
+    e.kategorie = Kategorie::System;
+    e.schwere = Schwere::Alarm;
+    e.titel = L"Whitelist wurde außerhalb des Wachhunds geändert: " + DateiName(datei);
+    e.detail = L"Öffne „Einstellungen“ und prüfe, ob alle Einträge von dir stammen.";
+    e.pfad = datei;
+    Melden(std::move(e));
 }
 
 void WatchdogEngine::GeraetePruefen() {

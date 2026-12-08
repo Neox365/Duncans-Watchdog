@@ -20,6 +20,7 @@ struct Einstellungen {
     bool mitWindowsStarten  = false; // HKCU\...\Run-Eintrag
     bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
     bool einrichtungErledigt = false; // Lernmodus beim ersten Start gezeigt
+    bool updateHinweis = false;       // beim Start nach Updates suchen (aus, bis der Nutzer es will)
 };
 
 class WhitelistManager {
@@ -42,6 +43,11 @@ public:
     std::vector<std::wstring> Ordner() const;
     std::vector<std::wstring> Programme() const;
 
+    // Wurden whitelist.json oder pruefsummen.json an uns vorbei geändert? Meldet jede Änderung nur einmal.
+    std::wstring VonAussenGeaendert() const;
+    const std::wstring& BeimStartGeaendert() const { return m_beimStartGeaendert; }
+    void Versiegeln(const std::wstring& datei) const;
+
     Einstellungen HoleEinstellungen() const;
     void SetzeEinstellungen(const Einstellungen& e);
 
@@ -62,6 +68,7 @@ private:
     std::vector<std::wstring> m_ordner, m_ordnerNorm;
     std::vector<std::wstring> m_programme, m_programmeNorm;
     Einstellungen m_einstellungen;
+    std::wstring m_beimStartGeaendert;
 
     // Prüfsummen der einzeln vertrauten Programme (Schlüssel: Pfad klein)
     struct Siegel { std::wstring sha, herausgeber; };

@@ -53,6 +53,7 @@ std::wstring WhitelistManager::OrdnerNormalisieren(const std::wstring& ordner) {
 }
 
 void WhitelistManager::Laden() {
+    m_beimStartGeaendert = VonAussenGeaendert();
     std::unique_lock lock(m_mutex);
     m_ordner.clear(); m_ordnerNorm.clear();
     m_programme.clear(); m_programmeNorm.clear();
@@ -85,6 +86,7 @@ void WhitelistManager::Laden() {
         e.pausiert           = b(L"pausiert", false);
         e.benachrichtigungen = b(L"benachrichtigungen", true);
         e.einrichtungErledigt = b(L"einrichtungErledigt", false);
+        e.updateHinweis      = b(L"updateHinweis", false);
     }
     // "Mit Windows starten" spiegelt immer den echten Registry-Zustand wider
     e.mitWindowsStarten = MitWindowsStartenAktiv();
@@ -158,6 +160,7 @@ void WhitelistManager::SiegelSpeichern() const {
         w.Setzen(pfad, std::move(o));
     }
     if (!json::DateiSchreiben(m_siegelPfad, w)) log::Fehler(L"pruefsummen.json konnte nicht gespeichert werden.");
+    else Versiegeln(m_siegelPfad);
 }
 
 bool WhitelistManager::OrdnerHinzufuegen(const std::wstring& ordner) {
@@ -225,6 +228,36 @@ std::vector<std::wstring> WhitelistManager::Programme() const {
     return m_programme;
 }
 
+namespace {
+constexpr wchar_t kSiegelSchluessel[] = L"Software\\DuncansWatchdog\\Siegel";
+} // namespace
+
+// Das Siegel liegt in der Registry, getrennt vom Datenordner. Es entlarvt unbedachte oder plumpe
+// Eingriffe – ein gezielter Angreifer mit denselben Rechten könnte auch das Siegel fälschen.
+void WhitelistManager::Versiegeln(const std::wstring& datei) const {
+    const std::wstring sha = Sha256(datei);
+    if (sha.empty()) return;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSiegelSchluessel, Klein(datei).c_str(), REG_SZ, sha.c_str(),
+                    static_cast<DWORD>((sha.size() + 1) * sizeof(wchar_t)));
+}
+
+std::wstring WhitelistManager::VonAussenGeaendert() const {
+    std::shared_lock lock(m_mutex);
+    std::lock_guard siegel(m_siegelMutex);
+    for (const std::wstring& datei : {m_whitelistPfad, m_siegelPfad}) {
+        const std::wstring jetzt = Sha256(datei);
+        if (jetzt.empty()) continue;
+        wchar_t alt[80] = {};
+        DWORD n = sizeof(alt);
+        const bool bekannt = RegGetValueW(HKEY_CURRENT_USER, kSiegelSchluessel, Klein(datei).c_str(), RRF_RT_REG_SZ, nullptr, alt, &n) ==
+                             ERROR_SUCCESS;
+        if (bekannt && jetzt == alt) continue;
+        Versiegeln(datei);
+        if (bekannt) return datei;
+    }
+    return {};
+}
+
 Einstellungen WhitelistManager::HoleEinstellungen() const {
     std::shared_lock lock(m_mutex);
     return m_einstellungen;
@@ -246,6 +279,8 @@ void WhitelistManager::WhitelistSpeichern() const {
     w.Setzen(L"vertrauenswuerdigeProgramme", std::move(programme));
     if (!json::DateiSchreiben(m_whitelistPfad, w))
         log::Fehler(L"whitelist.json konnte nicht gespeichert werden.");
+    else
+        Versiegeln(m_whitelistPfad);
 }
 
 void WhitelistManager::EinstellungenSpeichern() const {
@@ -257,6 +292,7 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"mitWindowsStarten", json::Wert::Bool(m_einstellungen.mitWindowsStarten));
     s.Setzen(L"benachrichtigungen", json::Wert::Bool(m_einstellungen.benachrichtigungen));
     s.Setzen(L"einrichtungErledigt", json::Wert::Bool(m_einstellungen.einrichtungErledigt));
+    s.Setzen(L"updateHinweis", json::Wert::Bool(m_einstellungen.updateHinweis));
     if (!json::DateiSchreiben(m_settingsPfad, s))
         log::Fehler(L"settings.json konnte nicht gespeichert werden.");
 }

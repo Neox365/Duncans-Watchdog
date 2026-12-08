@@ -564,8 +564,10 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
          Aktion::OptionUmschalten, 0},
         {L"Benachrichtigungen bei Alarm", L"Zeigt eine Windows-Benachrichtigung, wenn der Wachhund anschlägt.",
          e.benachrichtigungen, Aktion::OptionUmschalten, 1},
+        {L"Beim Start nach Updates suchen", L"Fragt einmal bei GitHub nach. Sonst geht nichts ins Netz.", e.updateHinweis,
+         Aktion::OptionUmschalten, 2},
     };
-    zeilenKarte(optionen, 2);
+    zeilenKarte(optionen, 3);
 
     // --- Rudel-Whitelist ----------------------------------------------------------
     y += S(28);
