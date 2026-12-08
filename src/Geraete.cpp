@@ -2,11 +2,27 @@
 #include "Geraete.h"
 #include "Common.h"
 
+#include <tlhelp32.h>
+
 #include <algorithm>
 
 namespace wd {
 
 namespace {
+
+// Läuft gerade ein Prozess mit diesem Dateinamen? Windows vergisst bei Abstürzen und
+// Deinstallationen manchmal das "Stopp" – solche Karteileichen dürfen nicht als aktiv gelten.
+bool Laeuft(const std::wstring& datei) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true;
+    bool gefunden = false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !gefunden; ok = Process32NextW(snap, &pe))
+        gefunden = _wcsicmp(pe.szExeFile, datei.c_str()) == 0;
+    CloseHandle(snap);
+    return gefunden;
+}
 
 void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector<std::wstring>& r) {
     HKEY h = nullptr;
@@ -29,6 +45,7 @@ void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector
         if (nichtVerpackt) {
             std::replace(anzeige.begin(), anzeige.end(), L'#', L'\\');
             anzeige = DateiName(anzeige);
+            if (!Laeuft(anzeige)) continue;
         } else {
             anzeige = anzeige.substr(0, anzeige.find(L'_'));
         }
