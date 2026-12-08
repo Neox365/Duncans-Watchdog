@@ -21,6 +21,8 @@ struct Einstellungen {
     bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
     bool einrichtungErledigt = false; // Lernmodus beim ersten Start gezeigt
     bool updateHinweis = false;       // beim Start nach Updates suchen (aus, bis der Nutzer es will)
+    std::wstring hundeName;           // leer = "Wachhund"
+    int rasse = 0, fell = 0;
 };
 
 class WhitelistManager {

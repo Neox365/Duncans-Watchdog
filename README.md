@@ -5,6 +5,12 @@ Komplett lokal: keine externen Abhängigkeiten, keine Telemetrie, kein Kernel-Tr
 
 Der Wachhund läuft lautlos im System-Tray und schlägt an, wenn sich in seinem Revier etwas tut.
 
+![Alarm-Log mit dem Wachhund](bilder/alarm-log.png)
+
+![Hilfe-Tab mit den Hundezuständen](bilder/hilfe.png)
+
+*Die Bilder zeigen erfundene Beispieldaten.*
+
 ## Die drei Sensoren
 
 | Sensor | Technik | Meldet |
@@ -37,6 +43,9 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - **Starts:** jeder neue Prozess mit Auslöser (geplante Aufgabe, Dienst, Autostart, Explorer, Elternprogramm), Startkette und Befehlszeile (nur im Arbeitsspeicher).
 - **Quarantäne:** verdächtige Dateien (nicht aus Windows/Program Files) nach `data\\quarantaene` verschieben; unter *Einstellungen* wiederherstellen oder löschen.
 - **Hilfe:** Kurzanleitung und *Fährte prüfen* – sucht nur auf Klick nach einem neuen GitHub-Release; eingesetzt wird nur bei gültiger Signatur (ECDSA P-256), passender SHA-256 und höherer Version. Ein Release braucht die Anhänge `DuncansWatchdog.exe` und `DuncansWatchdog.exe.sig` (erzeugt mit `Release.ps1`).
+- **„Ist das schlimm?“** steht bei jedem Fund in einem Satz.
+- **Weitere Wächter:** neue Browser-Erweiterungen (Chrome, Edge, Brave), neue Tastaturen und USB-Speicher, Änderungen an der Whitelist von außen.
+- **Dein Hund:** Name, Rasse (Dobermann/Beagle), Fellfarbe und ein Wochenbericht.
 - **Mikrofon/Kamera:** greift ein nicht vertrautes Programm zu, gibt es einen Fund mit Benachrichtigung.
 - **Bericht exportieren:** Funde und Startprotokoll (ohne Befehlszeilen) als Textdatei in `data\\export`.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.

@@ -62,7 +62,7 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
 
     float tx = karte.X + S(172);
     float tb = std::max(S(100), textRechts - tx);
-    Text(g, L"STATUS DES WACHHUNDS", m_schrift.badge.get(), farbe::TextGedimmt, RectF(tx, karte.Y + S(18), tb, S(18)));
+    Text(g, HundName().empty() ? std::wstring(L"STATUS DES WACHHUNDS") : L"STATUS VON " + HundName(), m_schrift.badge.get(), farbe::TextGedimmt, RectF(tx, karte.Y + S(18), tb, S(18)));
     Text(g, ZustandsTitel(m_zustand), m_schrift.zustand.get(), zf, RectF(tx, karte.Y + S(38), tb, S(40)));
     Text(g, ZustandsText(m_zustand), m_schrift.normalText.get(), farbe::Text, RectF(tx, karte.Y + S(80), tb, S(22)));
 
@@ -210,8 +210,9 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         y += S(22);
     }
     // Letzte Zeile: "Ist das schlimm?"
-    Text(g, Einschaetzung(e), m_schrift.badge.get(), e.schwere == Schwere::Alarm && !e.vertraut ? farbe::Warnung : farbe::Sicher,
-         RectF(x0, karte.Y + S(116), tb, S(18)));
+    const std::wstring urteil = Einschaetzung(e);
+    const uint32_t urteilFarbe = BeginntMit(urteil, L"Ernst") ? farbe::Alarm : BeginntMit(urteil, L"Kurz") ? farbe::Warnung : farbe::Sicher;
+    Text(g, urteil, m_schrift.badge.get(), urteilFarbe, RectF(x0, karte.Y + S(116), tb, S(18)));
     if (!e.ursache.empty())
         Text(g, L"Warum: " + e.ursache, m_schrift.klein.get(), farbe::Akzent, RectF(x0, y, tb, S(18)));
     else if (!e.detail.empty())
@@ -568,6 +569,36 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
          Aktion::OptionUmschalten, 2},
     };
     zeilenKarte(optionen, 3);
+
+    // --- Dein Hund ------------------------------------------------------------------
+    y += S(28);
+    Text(g, L"Dein Hund", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b, S(24)));
+    y += S(34);
+    {
+        RectF karte(x0, y, b, S(150));
+        RundFuellen(g, karte, S(12), GdiFarbe(farbe::Karte));
+        HundZeichnen(g, RectF(x0 + b - S(140), y + S(14), S(120), S(120)), HundZustand::Wachsam, false);
+        Text(g, L"Name", m_schrift.fett.get(), farbe::Text, RectF(x0 + S(20), y + S(16), S(80), S(28)));
+        RectF feld(x0 + S(110), y + S(16), S(260), S(28));
+        RundFuellen(g, feld, S(7), GdiFarbe(farbe::Hintergrund));
+        RundRahmen(g, feld, S(7), GdiFarbe(m_nameBearbeiten ? farbe::Akzent : farbe::Rahmen), S(1));
+        std::wstring name = e.hundeName + (m_nameBearbeiten ? L"▏" : L"");
+        Text(g, name.empty() ? std::wstring(L"Anklicken und tippen …") : name, m_schrift.normalText.get(),
+             name.empty() ? farbe::TextGedimmt : farbe::Text, RectF(feld.X + S(10), feld.Y, feld.Width - S(20), feld.Height));
+        BereichMerken(feld, Aktion::NameBearbeiten);
+        Text(g, L"Rasse", m_schrift.fett.get(), farbe::Text, RectF(x0 + S(20), y + S(60), S(80), S(28)));
+        float kx = x0 + S(110);
+        const wchar_t* const rassen[] = {L"Dobermann", L"Beagle"};
+        for (int i = 0; i < 2; ++i)
+            kx = KnopfLinks(g, kx, y + S(60), rassen[i], e.rasse == i ? Primaer : Sekundaer, Aktion::RasseWaehlen,
+                            static_cast<uint64_t>(i)) + S(8);
+        Text(g, L"Fell", m_schrift.fett.get(), farbe::Text, RectF(x0 + S(20), y + S(104), S(80), S(28)));
+        kx = x0 + S(110);
+        for (int i = 0; i < 4; ++i)
+            kx = KnopfLinks(g, kx, y + S(104), kFellNamen[i], e.fell == i ? Primaer : Sekundaer, Aktion::FellWaehlen,
+                            static_cast<uint64_t>(i)) + S(8);
+        y += karte.Height;
+    }
 
     // --- Rudel-Whitelist ----------------------------------------------------------
     y += S(28);

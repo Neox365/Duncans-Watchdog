@@ -87,6 +87,9 @@ void WhitelistManager::Laden() {
         e.benachrichtigungen = b(L"benachrichtigungen", true);
         e.einrichtungErledigt = b(L"einrichtungErledigt", false);
         e.updateHinweis      = b(L"updateHinweis", false);
+        if (const json::Wert* v = s->Finde(L"hundeName")) e.hundeName = v->AlsText().substr(0, 20);
+        if (const json::Wert* v = s->Finde(L"rasse")) e.rasse = static_cast<int>(v->AlsZahl());
+        if (const json::Wert* v = s->Finde(L"fell")) e.fell = static_cast<int>(v->AlsZahl());
     }
     // "Mit Windows starten" spiegelt immer den echten Registry-Zustand wider
     e.mitWindowsStarten = MitWindowsStartenAktiv();
@@ -293,6 +296,9 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"benachrichtigungen", json::Wert::Bool(m_einstellungen.benachrichtigungen));
     s.Setzen(L"einrichtungErledigt", json::Wert::Bool(m_einstellungen.einrichtungErledigt));
     s.Setzen(L"updateHinweis", json::Wert::Bool(m_einstellungen.updateHinweis));
+    s.Setzen(L"hundeName", json::Wert::Text(m_einstellungen.hundeName));
+    s.Setzen(L"rasse", json::Wert::Zahl(m_einstellungen.rasse));
+    s.Setzen(L"fell", json::Wert::Zahl(m_einstellungen.fell));
     if (!json::DateiSchreiben(m_settingsPfad, s))
         log::Fehler(L"settings.json konnte nicht gespeichert werden.");
 }

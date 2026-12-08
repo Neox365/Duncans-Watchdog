@@ -27,12 +27,25 @@ uint32_t Mischen(uint32_t a, uint32_t b, float t) {
     return kanal(16) | kanal(8) | kanal(0);
 }
 
+namespace {
+std::wstring g_name;
+int g_rasse = 0, g_fell = 0;
+} // namespace
+
+void HundStilSetzen(const std::wstring& name, int rasse, int fell) {
+    g_name = name;
+    g_rasse = rasse == 1 ? 1 : 0;
+    g_fell = fell >= 0 && fell < static_cast<int>(std::size(kFellFarben)) ? fell : 0;
+}
+
+std::wstring HundName() { return g_name; }
+
 uint32_t ZustandsFarbe(HundZustand z) {
     switch (z) {
     case HundZustand::Aufmerksam: return farbe::Warnung;
     case HundZustand::Alarm:      return farbe::Alarm;
     case HundZustand::Schlafend:  return farbe::Schlafend;
-    default:                      return farbe::Akzent;
+    default:                      return kFellFarben[g_fell];
     }
 }
 
@@ -45,12 +58,13 @@ const wchar_t* ZustandsTitel(HundZustand z) {
     }
 }
 
-const wchar_t* ZustandsText(HundZustand z) {
+std::wstring ZustandsText(HundZustand z) {
+    const std::wstring wer = g_name.empty() ? std::wstring(L"Wachhund") : g_name;
     switch (z) {
-    case HundZustand::Aufmerksam: return L"Wachhund schlägt an – Unbekannte Aktivität";
+    case HundZustand::Aufmerksam: return wer + L" schlägt an – Unbekannte Aktivität";
     case HundZustand::Alarm:      return L"Alarm! Verdächtige Änderung gemeldet";
-    case HundZustand::Schlafend:  return L"Wachhund pausiert";
-    default:                      return L"Wachhund aktiv – Alles ruhig im Revier";
+    case HundZustand::Schlafend:  return wer + L" pausiert";
+    default:                      return wer + L" aktiv – Alles ruhig im Revier";
     }
 }
 
@@ -168,7 +182,17 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     PointF ohrR[3], innenR[3];
     Spiegeln(ohrL, ohrR);
     Spiegeln(innenL, innenR);
-    if (z == HundZustand::Schlafend) {
+    if (g_rasse == 1) {
+        const float heben = 7.0f * pose.ruck, zucken = 5.0f * pose.ohr;
+        const PointF lappenL[] = {{34, 24}, {17, 27}, {7.0f - heben * 0.6f, 48.0f - heben}, {9.0f - heben * 0.6f, 66.0f - heben},
+                                  {20, 70.0f - heben}, {28, 46}};
+        PointF lappenR[6];
+        Spiegeln(lappenL, lappenR);
+        lappenR[2].Y -= zucken;
+        lappenR[3].Y -= zucken;
+        Vieleck(g, fuellungDunkel, &kontur, lappenL);
+        Vieleck(g, fuellungDunkel, &kontur, lappenR);
+    } else if (z == HundZustand::Schlafend) {
         // Schlafend: Ohren leicht nach außen geklappt
         const PointF schlafL[] = {{4, 14}, {45, 25}, {22, 44}};
         const PointF schlafInnenL[] = {{12, 18}, {37, 27}, {25, 37}};

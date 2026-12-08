@@ -1,6 +1,7 @@
 // MainWindowHilfe.cpp – Tab "Hilfe": Wofür, Kurzanleitung, Hundezustände und Update-Knopf
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Statistik.h"
 
 using namespace Gdiplus;
 
@@ -67,6 +68,13 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
         }
         y += r.Height + S(24);
     };
+
+    ueberschrift(L"Die letzten 7 Tage");
+    const Wochenbericht wb = LetzteSiebenTage();
+    const std::wstring bericht = (HundName().empty() ? std::wstring(L"Dein Wachhund") : HundName()) + L" hat " +
+                                 std::to_wstring(wb.geknurrt) + L"-mal geknurrt, " + std::to_wstring(wb.gebellt) + L"-mal gebellt und " +
+                                 std::to_wstring(wb.gebissen) + L"-mal zugebissen.";
+    absatz({bericht.c_str()});
 
     ueberschrift(L"Wofür ist der Wachhund da?");
     absatz({L"Er zeigt dir in Echtzeit, was auf deinem PC startet, sich einnistet oder ins Netz geht.",

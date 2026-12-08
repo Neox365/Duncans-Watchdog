@@ -5,6 +5,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <cstdint>
+#include <string>
 
 namespace wd {
 
@@ -19,9 +20,15 @@ enum class HundZustand {
 Gdiplus::Color GdiFarbe(uint32_t rgb, BYTE alpha = 255);
 uint32_t Mischen(uint32_t a, uint32_t b, float anteilB);
 
+// Persönlicher Stil: Name, Rasse (0 Dobermann, 1 Beagle) und Fellfarbe im ruhigen Zustand
+inline constexpr uint32_t kFellFarben[] = {0x74C7EC, 0xCBA6F7, 0x94E2D5, 0xE6E9F5};
+inline constexpr const wchar_t* kFellNamen[] = {L"Blau", L"Lila", L"Türkis", L"Weiß"};
+void HundStilSetzen(const std::wstring& name, int rasse, int fell);
+std::wstring HundName(); // leer, wenn keiner vergeben ist
+
 uint32_t ZustandsFarbe(HundZustand z);
 const wchar_t* ZustandsTitel(HundZustand z);   // "Wachsam", "Aufmerksam" …
-const wchar_t* ZustandsText(HundZustand z);    // "Wachhund aktiv – Alles ruhig im Revier" …
+std::wstring ZustandsText(HundZustand z);    // "Wachhund aktiv – Alles ruhig im Revier" …
 
 // Momentaufnahme der Animation (Standard = ruhiges Standbild)
 struct HundPose {

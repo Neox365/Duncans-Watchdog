@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
 #include "Erklaerung.h"
+#include "Statistik.h"
 
 using namespace Gdiplus;
 
@@ -32,6 +33,7 @@ HundPose MainWindow::AktuellerBiss() const {
 }
 
 void MainWindow::BissStarten(HundZustand vorher) {
+    TatZaehlen(Tat::Gebissen);
     if (!IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;
     // Zubeißen in der Farbe von vorher; danach gilt der aktuelle Zustand
     m_bissZustand = vorher == HundZustand::Schlafend ? m_zustand : vorher;

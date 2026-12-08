@@ -41,7 +41,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -75,6 +75,8 @@ private:
     void DetailsOeffnen(uint64_t ereignisId);
     void HilfeZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void UpdateStarten(bool installieren);
+    void StilAnwenden();          // Name, Rasse und Fell übernehmen, Icons neu zeichnen
+    bool m_nameBearbeiten = false;
     void UpdateFertig();
     // Update-Zustand; m_threadInfo/m_threadFehler gehören bis WM_APP_UPDATE dem Thread
     UpdateInfo m_update, m_threadInfo;

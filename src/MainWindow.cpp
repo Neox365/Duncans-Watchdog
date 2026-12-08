@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
 #include "Quarantaene.h"
+#include "Statistik.h"
 
 using namespace Gdiplus;
 
@@ -66,6 +67,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
 
     VerlaufLaden();
+    HundStilSetzen(e.hundeName, e.rasse, e.fell);
     m_zustand = ZustandBerechnen();
     IconsErzeugen();
     TrayHinzufuegen();
@@ -284,6 +286,15 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_CHAR:
+        if (m_nameBearbeiten && m_tab == 3) {
+            Einstellungen e = m_whitelist.HoleEinstellungen();
+            if (wp == 13 || wp == 27) m_nameBearbeiten = false;
+            else if (wp == 8) { if (!e.hundeName.empty()) e.hundeName.pop_back(); }
+            else if (wp >= 32 && wp != 127 && e.hundeName.size() < 20) e.hundeName += static_cast<wchar_t>(wp);
+            m_whitelist.SetzeEinstellungen(e);
+            StilAnwenden();
+            return 0;
+        }
         if (wp == 27 && m_details) {
             m_details.reset();
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -440,6 +451,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
     switch (b.aktion) {
     case Aktion::Tab:
         m_tab = static_cast<int>(b.id);
+        m_nameBearbeiten = false;
         if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
         if (m_tab == 2) AutostartListeLaden();
         break;
@@ -468,6 +480,17 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::NameBearbeiten:
+        m_nameBearbeiten = !m_nameBearbeiten;
+        break;
+    case Aktion::RasseWaehlen:
+    case Aktion::FellWaehlen: {
+        Einstellungen e = m_whitelist.HoleEinstellungen();
+        (b.aktion == Aktion::RasseWaehlen ? e.rasse : e.fell) = static_cast<int>(b.id);
+        m_whitelist.SetzeEinstellungen(e);
+        StilAnwenden();
+        break;
+    }
     case Aktion::UpdatePruefen:
         UpdateStarten(false);
         break;
@@ -693,6 +716,11 @@ void MainWindow::EreignisseAbholen() {
         m_ereignisse.push_front(std::move(e));
     }
     while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
+    int warnungen = 0;
+    for (size_t i = 0; i < std::min(neu.size(), m_ereignisse.size()); ++i)
+        if (m_ereignisse[i].schwere == Schwere::Warnung) ++warnungen;
+    TatZaehlen(Tat::Geknurrt, warnungen);
+    TatZaehlen(Tat::Gebellt, static_cast<int>(neueAlarme));
 
     // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
     if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(144) + S(10));
@@ -758,6 +786,14 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
     if (!geklappt) MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
     if (m_tab == 2) AutostartListeLaden();
     if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
+}
+
+void MainWindow::StilAnwenden() {
+    const Einstellungen e = m_whitelist.HoleEinstellungen();
+    HundStilSetzen(e.hundeName, e.rasse, e.fell);
+    IconsErzeugen();
+    ZustandAktualisieren();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void MainWindow::UpdateStarten(bool installieren) {
