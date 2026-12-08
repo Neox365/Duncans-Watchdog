@@ -729,6 +729,8 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             {Versteck::Aufgaben, L"aufgaben", L"geplante Aufgabe"},
             {Versteck::Dienste, L"dienste", L"Dienst/Treiber"},
             {Versteck::Netzeinstellungen, L"netzeinstellungen", L"Netzwerk-Einstellung"},
+            {Versteck::Erweiterungen, L"erweiterungen", L"Browser-Erweiterung"},
+            {Versteck::Geraete, L"geraete", L"Gerät"},
         };
         bool speichern = false;
         for (const auto& art : arten) {
@@ -736,6 +738,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             auto jetzt = VersteckLesen(art.art);
             if (!jetzt) continue;
             const json::Wert* alt = stand.Finde(art.schluessel);
+            // Einmal gesehene Geräte nicht vergessen, sonst meldet jedes erneute Anstecken
+            if (art.art == Versteck::Geraete && alt)
+                for (const auto& [name, wert] : alt->Eintraege()) jetzt->emplace(name, VersteckEintrag{wert.AlsText(), L""});
             size_t geaendert = 0;
             for (const auto& [name, eintrag] : *jetzt) {
                 const json::Wert* vorher = alt ? alt->Finde(name) : nullptr;
@@ -747,7 +752,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 Ereignis e;
                 e.kategorie = Kategorie::Autostart;
                 e.pfad = eintrag.ziel;
-                if (art.art != Versteck::Netzeinstellungen) e.signatur = SignaturPruefen(eintrag.ziel);
+                if (art.art == Versteck::RunOnce || art.art == Versteck::Aufgaben || art.art == Versteck::Dienste) e.signatur = SignaturPruefen(eintrag.ziel);
                 const bool signiert = e.signatur.IstSigniert();
                 // Signierte Änderungen sind meist Updates; Neues ohne Signatur ist ein Alarm
                 e.schwere = vorher ? (signiert ? Schwere::Info : Schwere::Alarm)
@@ -760,6 +765,15 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 }
                 e.titel = std::wstring(vorher ? L"Geändert: " : L"Neu: ") + art.was + L" " + name;
                 e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert);
+                if (art.art == Versteck::Erweiterungen) {
+                    e.schwere = Schwere::Warnung;
+                    e.detail = L"Im Browser unter den Erweiterungen prüfen und bei Bedarf entfernen.";
+                } else if (art.art == Versteck::Geraete) {
+                    e.kategorie = Kategorie::System;
+                    e.schwere = Schwere::Warnung;
+                    e.titel = L"Neues Gerät: " + name;
+                    e.detail = L"Zum ersten Mal an diesem PC gesehen.";
+                }
                 Melden(std::move(e));
             }
             if (!alt || geaendert || alt->Eintraege().size() != jetzt->size()) {

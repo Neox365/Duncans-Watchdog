@@ -1,9 +1,12 @@
 // Verstecke.cpp – RunOnce (Registry), Aufgabenplanung (COM) und Dienste (Registry), nur lesend
 #include "Verstecke.h"
 #include "Common.h"
+#include "Json.h"
 
 #include <taskschd.h>
 #include <oleauto.h>
+
+#include <vector>
 
 namespace wd {
 
@@ -116,6 +119,85 @@ std::optional<VersteckStand> NetzLesen() {
     return r;
 }
 
+// Unterordner eines Ordners (nur Namen)
+std::vector<std::wstring> Unterordner(const std::wstring& pfad) {
+    std::vector<std::wstring> r;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW((pfad + L"\\*").c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE) return r;
+    do {
+        const std::wstring n = fd.cFileName;
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n != L"." && n != L"..") r.push_back(n);
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    return r;
+}
+
+// Erweiterungen von Chrome, Edge und Brave. Verglichen wird nur die ID, damit Updates still bleiben.
+std::optional<VersteckStand> ErweiterungenLesen() {
+    wchar_t lokal[MAX_PATH] = {};
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%", lokal, MAX_PATH);
+    const struct { const wchar_t* name; const wchar_t* ordner; } browser[] = {
+        {L"Chrome", L"\\Google\\Chrome\\User Data"},
+        {L"Edge", L"\\Microsoft\\Edge\\User Data"},
+        {L"Brave", L"\\BraveSoftware\\Brave-Browser\\User Data"},
+    };
+    VersteckStand r;
+    for (const auto& b : browser) {
+        const std::wstring basis = std::wstring(lokal) + b.ordner;
+        for (const auto& profil : Unterordner(basis)) {
+            const std::wstring erweiterungen = basis + L"\\" + profil + L"\\Extensions";
+            for (const auto& id : Unterordner(erweiterungen)) {
+                if (id.size() != 32) continue;
+                const std::wstring ordner = erweiterungen + L"\\" + id;
+                std::wstring name;
+                for (const auto& version : Unterordner(ordner)) {
+                    auto manifest = json::DateiLesen(ordner + L"\\" + version + L"\\manifest.json");
+                    if (!manifest) continue;
+                    const json::Wert* n = manifest->Finde(L"name");
+                    if (n && !BeginntMit(n->AlsText(), L"__MSG_")) name = n->AlsText();
+                }
+                const std::wstring anzeige = std::wstring(b.name) + L" (" + profil + L"): " + (name.empty() ? id : name + L" [" + id.substr(0, 6) + L"]");
+                r[anzeige] = {id, ordner};
+            }
+        }
+    }
+    return r;
+}
+
+// Tastaturen (auch getarnte USB-Sticks melden sich so) und USB-Speicher
+std::optional<VersteckStand> GeraeteLesen() {
+    VersteckStand r;
+    UINT anzahl = 0;
+    if (GetRawInputDeviceList(nullptr, &anzahl, sizeof(RAWINPUTDEVICELIST)) != 0) return std::nullopt;
+    std::vector<RAWINPUTDEVICELIST> liste(anzahl + 8);
+    anzahl = static_cast<UINT>(liste.size());
+    const UINT n = GetRawInputDeviceList(liste.data(), &anzahl, sizeof(RAWINPUTDEVICELIST));
+    if (n == static_cast<UINT>(-1)) return std::nullopt;
+    for (UINT i = 0; i < n; ++i) {
+        if (liste[i].dwType != RIM_TYPEKEYBOARD) continue;
+        wchar_t name[512] = {};
+        UINT laenge = 512;
+        if (static_cast<int>(GetRawInputDeviceInfoW(liste[i].hDevice, RIDI_DEVICENAME, name, &laenge)) <= 0) continue;
+        const std::wstring klein = Klein(name);
+        const size_t vid = klein.find(L"vid_"), pid = klein.find(L"pid_");
+        if (vid == std::wstring::npos || pid == std::wstring::npos) continue; // eingebaute und virtuelle Tastaturen
+        const std::wstring kennung = klein.substr(vid, 8) + L" " + klein.substr(pid, 8);
+        r[L"Tastatur " + kennung] = {kennung, L""};
+    }
+    HKEY usb = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\USBSTOR", 0, KEY_READ, &usb) == ERROR_SUCCESS) {
+        for (DWORD i = 0;; ++i) {
+            wchar_t name[256];
+            DWORD l = 256;
+            if (RegEnumKeyExW(usb, i, name, &l, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            r[L"USB-Speicher " + std::wstring(name)] = {name, L""};
+        }
+        RegCloseKey(usb);
+    }
+    return r;
+}
+
 // Kleiner RAII-Helfer für COM-Zeiger und BSTR
 template <typename T> struct Com {
     T* p = nullptr;
@@ -215,6 +297,8 @@ std::optional<VersteckStand> VersteckLesen(Versteck v) {
     case Versteck::Aufgaben: return AufgabenLesen();
     case Versteck::Dienste:  return DiensteLesen();
     case Versteck::Netzeinstellungen: return NetzLesen();
+    case Versteck::Erweiterungen: return ErweiterungenLesen();
+    case Versteck::Geraete: return GeraeteLesen();
     default: {
         VersteckStand r;
         RunOnceLesen(r, HKEY_CURRENT_USER, 0, L"HKCU: ");
