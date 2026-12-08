@@ -4,8 +4,10 @@
 #include "Hash.h"
 #include "Json.h"
 #include "Log.h"
+#include "UpdateSchluessel.h"
 
 #include <winhttp.h>
+#include <bcrypt.h>
 
 #include <vector>
 
@@ -68,6 +70,26 @@ std::wstring DateiVersion(const std::wstring& pfad) {
 
 } // namespace
 
+bool SignaturGueltig(const std::string& daten, const std::string& signatur) {
+    if (signatur.size() != 64 || daten.empty()) return false;
+    BCRYPT_ALG_HANDLE sha = nullptr, ecdsa = nullptr;
+    BCRYPT_KEY_HANDLE schluessel = nullptr;
+    BYTE hash[32] = {};
+    const bool ok =
+        BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
+        BCryptHash(sha, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(daten.data())), static_cast<ULONG>(daten.size()),
+                   hash, sizeof(hash)) == 0 &&
+        BCryptOpenAlgorithmProvider(&ecdsa, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
+        BCryptImportKeyPair(ecdsa, nullptr, BCRYPT_ECCPUBLIC_BLOB, &schluessel, const_cast<PUCHAR>(kUpdateSchluessel),
+                            sizeof(kUpdateSchluessel), 0) == 0 &&
+        BCryptVerifySignature(schluessel, nullptr, hash, sizeof(hash),
+                              reinterpret_cast<PUCHAR>(const_cast<char*>(signatur.data())), 64, 0) == 0;
+    if (schluessel) BCryptDestroyKey(schluessel);
+    if (ecdsa) BCryptCloseAlgorithmProvider(ecdsa, 0);
+    if (sha) BCryptCloseAlgorithmProvider(sha, 0);
+    return ok;
+}
+
 bool VersionNeuer(const std::wstring& neu, const std::wstring& alt) {
     unsigned a[3] = {}, b[3] = {};
     if (swscanf_s(neu.c_str(), L"%u.%u.%u", &a[0], &a[1], &a[2]) != 3) return false;
@@ -109,13 +131,14 @@ UpdateInfo UpdateSuchen() {
     if (const json::Wert* anhaenge = w->Finde(L"assets"); anhaenge && anhaenge->IstListe())
         for (const auto& a : anhaenge->Elemente()) {
             auto text = [&](const wchar_t* k) { const json::Wert* v = a.Finde(k); return v ? v->AlsText() : std::wstring(); };
+            if (text(L"name") == L"DuncansWatchdog.exe.sig") info.signaturUrl = text(L"browser_download_url");
             if (text(L"name") != L"DuncansWatchdog.exe") continue;
             info.url = text(L"browser_download_url");
             const std::wstring digest = text(L"digest"); // "sha256:…"
             if (BeginntMit(digest, L"sha256:")) info.sha256 = Klein(digest.substr(7));
         }
-    if (!BeginntMit(info.url, kDownloadPraefix) || info.sha256.size() != 64) {
-        info.meldung = L"Version " + info.version + L" ist da, aber dem Release fehlt eine prüfbare DuncansWatchdog.exe.";
+    if (!BeginntMit(info.url, kDownloadPraefix) || !BeginntMit(info.signaturUrl, kDownloadPraefix) || info.sha256.size() != 64) {
+        info.meldung = L"Version " + info.version + L" ist da, aber dem Release fehlt eine signierte DuncansWatchdog.exe.";
         return info;
     }
     info.neuer = true;
@@ -144,6 +167,11 @@ bool UpdateInstallieren(const UpdateInfo& info, std::wstring& fehler) {
     std::string daten;
     if (Holen(info.url, daten) != 200 || daten.size() < 1024 || daten.compare(0, 2, "MZ") != 0) {
         fehler = L"Der Download ist fehlgeschlagen oder unvollständig.";
+        return false;
+    }
+    std::string signatur;
+    if (!BeginntMit(info.signaturUrl, kDownloadPraefix) || Holen(info.signaturUrl, signatur) != 200 || !SignaturGueltig(daten, signatur)) {
+        fehler = L"Die Signatur stimmt nicht – das Update wurde verworfen.";
         return false;
     }
     const std::wstring ziel = EigenerExePfad(), neu = ziel + L".neu";

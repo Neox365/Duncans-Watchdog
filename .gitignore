@@ -1,5 +1,7 @@
 # --- Build-Ausgaben (Visual Studio / CMake) ---
 build/
+release/
+*.blob
 out/
 x64/
 x86/
