@@ -111,6 +111,11 @@ private:
     void Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm);
 
     void HundAnimieren();         // zeichnet nur den Hund der Status-Karte neu
+    void BissStarten(HundZustand vorher); // einmaliges Zuschnappen nach "Wegräumen"
+    void BissSchritt();
+    ULONGLONG m_bissStart = 0;    // 0 = kein Biss
+    HundZustand m_bissZustand = HundZustand::Wachsam;
+    HundPose AktuellerBiss() const;
     void HundTimerStellen();      // Animations-Timer starten, takten oder ganz stoppen
     void HundTimerStoppen();
     UINT m_hundTakt = 0;          // 0 = Timer aus

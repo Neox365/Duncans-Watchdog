@@ -44,7 +44,10 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     HintergrundMerken(dc);
     g.ReleaseHDC(dc);
     m_pose = PoseBerechnen(m_zustand, GetTickCount64());
-    HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_zustand, true, m_pose);
+    if (m_bissStart)
+        HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_bissZustand, true, AktuellerBiss());
+    else
+        HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_zustand, true, m_pose);
 
     // Knöpfe rechts
     float knopfRechts = karte.GetRight() - S(22);

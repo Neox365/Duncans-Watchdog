@@ -33,6 +33,7 @@ struct HundPose {
     float ruck = 0;        // 0..1: Kopfruck und aufgestellte Ohren beim Bellen
     float zitterX = 0, zitterY = 0; // Vibrieren des Kopfes (Rastereinheiten)
     float welle = -1;      // 0..1: Verlauf der Schallwellen, -1 = keine
+    float biss = -1;       // 0..1: Verlauf des Zuschnappens, -1 = keines
     bool operator==(const HundPose&) const = default;
 };
 
@@ -40,6 +41,10 @@ struct HundPose {
 inline constexpr unsigned kBellPeriode = 3200, kBellDauer = 260, kBellZweiter = 320;
 bool BelltGerade(unsigned long long ms);
 unsigned MsBisBellwechsel(unsigned long long ms); // bis der Stoß beginnt oder endet
+
+// Zuschnappen: dauert kBissDauer ms, t läuft von 0 bis 1
+inline constexpr unsigned kBissDauer = 600;
+HundPose BissPose(float t);
 
 // Pose zum Zeitpunkt ms (z. B. GetTickCount64)
 HundPose PoseBerechnen(HundZustand z, unsigned long long ms);

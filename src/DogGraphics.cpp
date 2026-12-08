@@ -82,6 +82,24 @@ unsigned MsBisBellwechsel(unsigned long long ms) {
     return kBellPeriode - t;
 }
 
+HundPose BissPose(float t) {
+    HundPose p;
+    p.knurrt = true;
+    p.biss = std::fmin(std::fmax(t, 0.0f), 1.0f);
+    if (p.biss < 0.35f) {          // ausholen: Maul weit auf, Kopf kommt
+        p.maul = p.biss / 0.35f;
+        p.ruck = 0.7f * p.maul;
+    } else if (p.biss < 0.46f) {   // zuschnappen
+        const float k = (p.biss - 0.35f) / 0.11f;
+        p.maul = 1.0f - k;
+        p.ruck = 0.7f + 0.3f * k;
+    } else {                       // festhalten, dann zurück
+        p.maul = 0;
+        p.ruck = p.biss < 0.65f ? 1.0f : (1.0f - p.biss) / 0.35f;
+    }
+    return p;
+}
+
 HundPose PoseBerechnen(HundZustand z, unsigned long long ms) {
     HundPose p;
     if (z == HundZustand::Schlafend) return p; // schläft ruhig, ohne Timer
@@ -137,8 +155,9 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     // Kopf zittert beim Knurren und ruckt beim Bellen nach vorne/oben
     const GraphicsState ohneKopfbewegung = g.Save();
     if (pose.knurrt) {
-        const float vor = 1.0f + 0.05f * pose.ruck;
-        g.TranslateTransform(50.0f + pose.zitterX, 55.0f + pose.zitterY - 4.0f * pose.ruck);
+        const bool beisst = pose.biss >= 0;
+        const float vor = 1.0f + (beisst ? 0.15f : 0.05f) * pose.ruck;
+        g.TranslateTransform(50.0f + pose.zitterX, 55.0f + pose.zitterY + (beisst ? 3.0f : -4.0f) * pose.ruck);
         g.ScaleTransform(vor, vor);
         g.TranslateTransform(-50.0f, -55.0f);
     }
@@ -253,7 +272,8 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
         const PointF rachen[] = {{42, 74}, {58, 74}, {54.5f, unten}, {45.5f, unten}};
         Vieleck(g, grundPinsel, nullptr, rachen);
         SolidBrush zahn(GdiFarbe(farbe::Text));
-        const float lang = 3.0f + 2.5f * pose.maul;
+        const bool zugebissen = pose.biss >= 0.42f && pose.biss < 0.8f;
+        const float lang = zugebissen ? 7.0f : 3.0f + 2.5f * pose.maul; // Eckzähne blitzen beim Zubeißen
         const PointF obenL[] = {{43, 74}, {47.5f, 74}, {45, 74 + lang}};
         const PointF obenR[] = {{52.5f, 74}, {57, 74}, {55, 74 + lang}};
         const PointF untenL[] = {{46, unten}, {49, unten}, {47.5f, unten - lang * 0.6f}};
@@ -279,7 +299,7 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     nase.CloseFigure();
     g.FillPath(&grundPinsel, &nase);
 
-    if (pose.knurrt) g.TranslateTransform(0.0f, 8.0f * pose.maul);
+    if (pose.knurrt) g.TranslateTransform(0.0f, 8.0f * pose.maul + (pose.biss >= 0.42f && pose.biss < 0.8f ? 5.0f : 0.0f));
 
     // --- Halsband: gebogenes Band unter dem Kinn, mit Nieten und Marke -------------
     {
@@ -305,6 +325,19 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     g.FillEllipse(&grundPinsel, 48.5f, 89.5f, 3.0f, 3.0f);
 
     g.Restore(ohneKopfbewegung);
+
+    // --- Funken beim Zubeißen: fliegen nach vorne weg und verglühen ------------------
+    if (pose.biss >= 0.44f) {
+        const float k = (pose.biss - 0.44f) / 0.56f;
+        const BYTE deckung = static_cast<BYTE>(255 * std::fmax(0.0f, 1.0f - k * k));
+        const struct { float x, y, d; uint32_t f; } funken[] = {
+            {-46, 6, 9.0f, farbe::Alarm}, {44, -4, 10.0f, farbe::Warnung}, {30, 24, 8.0f, farbe::Alarm}};
+        for (const auto& f : funken) {
+            SolidBrush pinsel(GdiFarbe(f.f, deckung));
+            const float x = 50 + f.x * (0.5f + 1.0f * k), y = 79 + f.y * (0.5f + 0.8f * k), d = f.d * (1.0f - 0.4f * k);
+            g.FillEllipse(&pinsel, x - d / 2, y - d / 2, d, d);
+        }
+    }
 
     // --- Schallwellen beim Bellen (rechts, leuchten auf und verblassen) -----------
     if (mitDetails && pose.knurrt && pose.welle >= 0) {

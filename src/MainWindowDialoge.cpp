@@ -26,7 +26,65 @@ void MainWindow::HundTimerStoppen() {
     m_hundTakt = 0;
 }
 
+HundPose MainWindow::AktuellerBiss() const {
+    return BissPose(static_cast<float>(GetTickCount64() - m_bissStart) / kBissDauer);
+}
+
+void MainWindow::BissStarten(HundZustand vorher) {
+    if (!IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;
+    // Zubeißen in der Farbe von vorher; danach gilt der aktuelle Zustand
+    m_bissZustand = vorher == HundZustand::Schlafend ? m_zustand : vorher;
+    m_bissStart = GetTickCount64();
+    HundTimerStoppen();
+    SetTimer(m_hwnd, intern::kTimerBiss, 16, nullptr);
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+    UpdateWindow(m_hwnd);
+}
+
+void MainWindow::BissSchritt() {
+    if (!m_bissStart || GetTickCount64() - m_bissStart >= kBissDauer || !IsWindowVisible(m_hwnd)) {
+        KillTimer(m_hwnd, intern::kTimerBiss);
+        m_bissStart = 0;
+        InvalidateRect(m_hwnd, nullptr, FALSE); // zurück zum aktuellen Zustand
+        return;
+    }
+    // Nur den Hund neu zeichnen: groß in der Status-Karte, sonst klein in der Kopfzeile
+    const bool gross = !IsRectEmpty(&m_hundRect) && m_hundHintergrund;
+    RECT r = m_hundRect;
+    if (!gross) r = {static_cast<LONG>(S(12)), static_cast<LONG>(S(4)), static_cast<LONG>(S(72)), static_cast<LONG>(S(64))};
+    const int b = r.right - r.left, h = r.bottom - r.top;
+    HDC fenster = GetDC(m_hwnd);
+    HDC mem = CreateCompatibleDC(fenster);
+    HBITMAP bild = CreateCompatibleBitmap(fenster, b, h);
+    HGDIOBJ alt = SelectObject(mem, bild);
+    if (gross) {
+        HDC hg = CreateCompatibleDC(fenster);
+        HGDIOBJ altHg = SelectObject(hg, m_hundHintergrund);
+        BitBlt(mem, 0, 0, b, h, hg, 0, 0, SRCCOPY);
+        SelectObject(hg, altHg);
+        DeleteDC(hg);
+    }
+    {
+        Graphics g(mem);
+        if (gross) {
+            HundZeichnen(g, RectF(S(10), S(6), S(140), S(140)), m_bissZustand, true, AktuellerBiss());
+        } else {
+            g.Clear(GdiFarbe(Mischen(farbe::Hintergrund, farbe::Karte, 0.45f)));
+            HundZeichnen(g, RectF(S(8), S(8), S(44), S(44)), m_bissZustand, false, AktuellerBiss());
+        }
+    }
+    BitBlt(fenster, r.left, r.top, b, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, alt);
+    DeleteObject(bild);
+    DeleteDC(mem);
+    ReleaseDC(m_hwnd, fenster);
+}
+
 void MainWindow::HundTimerStellen() {
+    if (m_bissStart) { // der Biss hat Vorrang vor Knurren und Bellen
+        HundTimerStoppen();
+        return;
+    }
     // m_hundRect ist leer, wenn ein anderer Tab oder eine Überlagerung zu sehen ist
     if (IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd) || m_zustand == HundZustand::Schlafend) {
         HundTimerStoppen();

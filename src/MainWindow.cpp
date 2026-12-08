@@ -309,6 +309,10 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_TIMER:
+        if (wp == kTimerBiss) {
+            BissSchritt();
+            return 0;
+        }
         if (wp == kTimerIcon) {
             const bool soll = BelltGerade(GetTickCount64());
             if (soll != m_bellt) IconZeigen(soll);
@@ -434,7 +438,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::PauseUmschalten:
         PauseSetzen(!m_engine.IstPausiert());
         break;
-    case Aktion::Leeren:
+    case Aktion::Leeren: {
+        const HundZustand vorher = m_zustand;
+        const bool hatteFunde = !m_ereignisse.empty();
         m_ereignisse.clear();
         m_ereignisseGesamt = 0;
         m_scroll[0] = 0;
@@ -442,7 +448,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
         VerlaufSpeichern();
         ZustandAktualisieren();
         log::Info(L"Alarm-Log geleert.");
+        if (hatteFunde) BissStarten(vorher);
         break;
+    }
     case Aktion::AutostartUmschalten:
         AutostartUmschalten(static_cast<int>(b.id), b.text);
         break;
@@ -465,11 +473,14 @@ void MainWindow::Klicken(const Klickbereich& b) {
         Beenden();
         return;
     }
-    case Aktion::Gesehen:
-        std::erase_if(m_ereignisse, [&](const Ereignis& e) { return e.id == b.id; });
+    case Aktion::Gesehen: {
+        const HundZustand vorher = m_zustand;
+        const auto weg = std::erase_if(m_ereignisse, [&](const Ereignis& e) { return e.id == b.id; });
         ZustandAktualisieren();
         VerlaufSpeichern();
+        if (weg) BissStarten(vorher);
         break;
+    }
     case Aktion::StartFilter:
         m_startFilter = static_cast<int>(b.id);
         m_scroll[4] = 0;
@@ -609,6 +620,8 @@ void MainWindow::ProzessBeendenFragen(DWORD pid, const std::wstring& pfad) {
     std::wstring fehler;
     if (!WatchdogEngine::ProzessBeenden(pid, pfad, fehler))
         MessageBoxW(m_hwnd, fehler.c_str(), L"Prozess beenden", MB_ICONERROR);
+    else
+        BissStarten(m_zustand);
     m_engine.NetzwerkJetztAktualisieren();
 }
 
@@ -676,9 +689,10 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
         if (MessageBoxW(m_hwnd, frage.c_str(), L"Autostart deaktivieren", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     }
     std::wstring fehler;
-    if (!WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler))
-        MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
+    const bool geklappt = WatchdogEngine::AutostartSetzen(ort, name, !aktiv, fehler);
+    if (!geklappt) MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
     if (m_tab == 2) AutostartListeLaden();
+    if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
 }
 
 void MainWindow::VerlaufLaden() {

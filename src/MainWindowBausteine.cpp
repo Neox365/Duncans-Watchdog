@@ -158,7 +158,10 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
     g.DrawLine(&linie, 0.0f, kopf, breite, kopf);
 
     // Logo + Titel
-    HundZeichnen(g, RectF(S(20), S(12), S(44), S(44)), m_zustand, false);
+    if (m_bissStart && m_tab != 0)
+        HundZeichnen(g, RectF(S(20), S(12), S(44), S(44)), m_bissZustand, false, AktuellerBiss());
+    else
+        HundZeichnen(g, RectF(S(20), S(12), S(44), S(44)), m_zustand, false);
     Text(g, L"Duncan's Watchdog", m_schrift.titel.get(), farbe::Text, RectF(S(74), S(13), S(260), S(24)));
     Text(g, L"v" WATCHDOG_VERSION L"  ·  100 % lokal  ·  ohne Telemetrie", m_schrift.klein.get(), farbe::TextGedimmt,
          RectF(S(74), S(37), S(300), S(18)));
