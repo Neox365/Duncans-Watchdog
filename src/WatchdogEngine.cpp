@@ -1,6 +1,7 @@
 // WatchdogEngine.cpp – Implementierung der drei Hintergrund-Sensoren
 #include "WatchdogEngine.h"
 #include "Common.h"
+#include "Geraete.h"
 #include "Json.h"
 #include "Log.h"
 #include "Verstecke.h"
@@ -30,6 +31,7 @@ const wchar_t* KategorieText(Kategorie k) {
     case Kategorie::Autostart: return L"Autostart";
     case Kategorie::Prozess:   return L"Unbekannter Prozess";
     case Kategorie::Netzwerk:  return L"Netzwerk";
+    case Kategorie::Geraet:    return L"Mikrofon/Kamera";
     default:                   return L"System";
     }
 }
@@ -835,6 +837,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
     if (SensorLaeuft(Sensor::Prozess))
         for (const auto& p : m_whitelist.Programme()) VeraenderungMelden(p, 0, Kategorie::Prozess);
     bool basisGueltig = false;
+    unsigned runde = 0;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     while (!st.stop_requested()) {
@@ -861,6 +864,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
             basisGueltig = false; // nach dem Fortsetzen wird eine neue Ausgangsbasis genommen
             continue;
         }
+        if (runde++ % 4 == 0) GeraetePruefen(); // alle 2 Sekunden
         if (basisGueltig) {
             for (const auto& [pid, name] : jetzt) {
                 if (vorher.count(pid)) continue;
@@ -872,6 +876,27 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         basisGueltig = true;
     }
     CoUninitialize();
+}
+
+void WatchdogEngine::GeraetePruefen() {
+    for (const auto& [art, wort] : {std::pair{L"microphone", L"das Mikrofon"}, std::pair{L"webcam", L"die Kamera"}}) {
+        for (const auto& n : GeraetInBenutzung(art)) {
+            const std::wstring klein = Klein(n.pfad.empty() ? n.name : n.pfad);
+            if (!n.pfad.empty() && (klein == m_eigenerPfadKlein || IstSystemPfad(klein) || m_whitelist.IstVertraut(n.pfad)))
+                continue;
+            Ereignis e;
+            e.kategorie = Kategorie::Geraet;
+            e.pfad = n.pfad;
+            e.signatur = SignaturPruefen(n.pfad);
+            // Store-Apps: nur Info. Signiert: Warnung (einmal je Programmstand). Unsigniert: Alarm.
+            e.schwere = n.pfad.empty() ? Schwere::Info : e.signatur.IstSigniert() ? Schwere::Warnung : Schwere::Alarm;
+            if (!ErstmalsGemeldet(std::wstring(art) + L"|" + klein, n.pfad, e.schwere != Schwere::Alarm)) continue;
+            e.titel = n.name + L" nutzt " + wort;
+            e.detail = n.pfad.empty() ? L"Store-App laut Windows-Datenschutzprotokoll."
+                                      : L"Mit „Vertrauen“ meldet sich dieses Programm nicht mehr.";
+            Melden(std::move(e));
+        }
+    }
 }
 
 std::vector<StartEintrag> WatchdogEngine::StartProtokoll() const {

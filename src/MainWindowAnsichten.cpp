@@ -55,7 +55,8 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     float l1 = Knopf(g, knopfRechts, karte.Y + S(44), pausiert ? L"Überwachung fortsetzen" : L"Überwachung pausieren",
                      Primaer, Aktion::PauseUmschalten);
     float l2 = Knopf(g, knopfRechts, karte.Y + S(84), L"Log leeren", Sekundaer, Aktion::Leeren);
-    float textRechts = std::min(l1, l2) - S(20);
+    float l3 = Knopf(g, knopfRechts, karte.Y + S(120), L"Bericht exportieren", Sekundaer, Aktion::Exportieren);
+    float textRechts = std::min({l1, l2, l3}) - S(20);
 
     float tx = karte.X + S(172);
     float tb = std::max(S(100), textRechts - tx);

@@ -35,6 +35,8 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar).
 - **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
 - **Starts:** jeder neue Prozess mit Auslöser (geplante Aufgabe, Dienst, Autostart, Explorer, Elternprogramm), Startkette und Befehlszeile (nur im Arbeitsspeicher).
+- **Mikrofon/Kamera:** greift ein nicht vertrautes Programm zu, gibt es einen Fund mit Benachrichtigung.
+- **Bericht exportieren:** Funde und Startprotokoll (ohne Befehlszeilen) als Textdatei in `data\\export`.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
 - **Autostart:** alle vorhandenen Autostart-Einträge mit Signatur, deaktivieren und wieder aktivieren.
 - **Sensoren & Whitelist:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.

@@ -326,10 +326,12 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd)) {
             m_geraete.clear();
             for (const auto& [art, name] : {std::pair{L"microphone", L"Mikrofon: "}, std::pair{L"webcam", L"Kamera: "}}) {
-                const auto apps = GeraetInBenutzung(art);
+                auto apps = GeraetInBenutzung(art);
+                // Vertraute Programme belegen die Statuszeile nicht
+                std::erase_if(apps, [&](const GeraetNutzer& n) { return !n.pfad.empty() && m_whitelist.IstVertraut(n.pfad); });
                 if (apps.empty()) continue;
                 if (!m_geraete.empty()) m_geraete += L"   ";
-                m_geraete += name + apps.front();
+                m_geraete += name + apps.front().name;
                 if (apps.size() > 1) m_geraete += L" +" + std::to_wstring(apps.size() - 1);
             }
         }
@@ -459,6 +461,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
         break;
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
+        break;
+    case Aktion::Exportieren:
+        BerichtExportieren();
         break;
     case Aktion::Installieren: {
         const std::wstring frage = L"Duncan's Watchdog hierhin installieren und von dort neu starten?\n\n" +
@@ -640,9 +645,11 @@ void MainWindow::EreignisseAbholen() {
     if (m_tab == 2) AutostartListeLaden();
 
     size_t neueAlarme = 0;
+    std::wstring geraetWarnung; // Zugriffe auf Mikrofon/Kamera melden sich auch als Warnung
     for (auto& e : neu) {
         ++m_ereignisseGesamt;
         if (e.schwere == Schwere::Alarm) ++neueAlarme;
+        if (e.kategorie == Kategorie::Geraet && e.schwere == Schwere::Warnung) geraetWarnung = e.titel + L"\n" + e.pfad;
         // Wiederholte Prozess-/Netzwerk-Funde ersetzen den alten Eintrag, statt den Verlauf zu füllen
         if (e.kategorie == Kategorie::Prozess || e.kategorie == Kategorie::Netzwerk)
             m_ereignisseGesamt -= std::erase_if(m_ereignisse, [&](const Ereignis& alt) {
@@ -655,6 +662,7 @@ void MainWindow::EreignisseAbholen() {
     // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
     if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(122) + S(10));
 
+    if (neueAlarme == 0 && !geraetWarnung.empty()) Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, true);
     if (neueAlarme > 0 && m_whitelist.HoleEinstellungen().benachrichtigungen) {
         // Den neuesten Alarm suchen (liegt vorne in der Liste)
         const Ereignis* erster = nullptr;
@@ -695,6 +703,46 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
     if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
 }
 
+void MainWindow::BerichtExportieren() {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t datei[64];
+    swprintf_s(datei, L"bericht-%04u%02u%02u-%02u%02u%02u.txt", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    const std::wstring ordner = DatenOrdner() + L"\\export";
+    CreateDirectoryW(ordner.c_str(), nullptr);
+    const std::wstring pfad = ordner + L"\\" + datei;
+
+    // Befehlszeilen bleiben bewusst außen vor: darin können Passwörter stehen
+    std::wstring r = L"Duncan's Watchdog " WATCHDOG_VERSION L" – Bericht vom " + ZeitText(t, true) + L"\r\n\r\n=== Funde (" +
+                     std::to_wstring(m_ereignisse.size()) + L") ===\r\n";
+    const wchar_t* const stufen[] = {L"Info", L"Warnung", L"ALARM"};
+    for (const auto& e : m_ereignisse) {
+        r += L"\r\n[" + ZeitText(e.zeit, true) + L"] " + stufen[static_cast<int>(e.schwere)] + L" · " + KategorieText(e.kategorie) +
+             L"\r\n  " + e.titel + L"\r\n";
+        if (!e.pfad.empty()) r += L"  Datei: " + e.pfad + L"  (" + SignaturText(e.signatur) + L")\r\n";
+        if (!e.ursache.empty()) r += L"  Warum: " + e.ursache + L"\r\n";
+        if (!e.kette.empty()) r += L"  Startkette: " + e.kette + L"\r\n";
+    }
+    const auto starts = m_engine.StartProtokoll();
+    r += L"\r\n=== Starts seit Programmstart (" + std::to_wstring(starts.size()) + L") ===\r\n";
+    for (const auto& s : starts)
+        r += L"\r\n[" + ZeitText(s.zeit, false) + L"] " + s.name + L"  (" + SignaturText(s.signatur) + L")\r\n  " +
+             (s.pfad.empty() ? std::wstring(L"Pfad unbekannt") : s.pfad) + L"\r\n  Warum: " + s.herkunft.ursache +
+             L"\r\n  Startkette: " + s.herkunft.kette + L"\r\n";
+
+    const std::string u = "\xEF\xBB\xBF" + NachUtf8(r);
+    HANDLE h = CreateFileW(pfad.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD n = 0;
+    const bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, u.data(), static_cast<DWORD>(u.size()), &n, nullptr) && n == u.size();
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (!ok) {
+        MessageBoxW(m_hwnd, L"Der Bericht konnte nicht gespeichert werden.", L"Export", MB_ICONERROR);
+        return;
+    }
+    log::Info(L"Bericht exportiert: " + pfad);
+    ImExplorerZeigen(pfad);
+}
+
 void MainWindow::VerlaufLaden() {
     auto w = json::DateiLesen(DatenOrdner() + L"\\verlauf.json");
     if (!w || !w->IstListe()) return;
@@ -711,7 +759,7 @@ void MainWindow::VerlaufLaden() {
         e.id = id++;
         SYSTEMTIME& t = e.zeit;
         swscanf_s(text(L"zeit").c_str(), L"%hu.%hu.%hu %hu:%hu:%hu", &t.wDay, &t.wMonth, &t.wYear, &t.wHour, &t.wMinute, &t.wSecond);
-        e.kategorie = static_cast<Kategorie>(zahl(L"kategorie", 0, 3, 0));
+        e.kategorie = static_cast<Kategorie>(zahl(L"kategorie", 0, 4, 0));
         e.schwere = static_cast<Schwere>(zahl(L"schwere", 0, 2, 0));
         e.titel = text(L"titel");
         e.detail = text(L"detail");

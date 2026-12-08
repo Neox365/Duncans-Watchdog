@@ -6,7 +6,12 @@
 
 namespace wd {
 
-// faehigkeit: L"microphone" oder L"webcam". Liefert die Namen der Programme, die gerade zugreifen.
-std::vector<std::wstring> GeraetInBenutzung(const wchar_t* faehigkeit);
+struct GeraetNutzer {
+    std::wstring name; // Dateiname bzw. Name der Store-App
+    std::wstring pfad; // vollständiger Pfad (leer bei Store-Apps)
+};
+
+// faehigkeit: L"microphone" oder L"webcam". Liefert die Programme, die gerade zugreifen.
+std::vector<GeraetNutzer> GeraetInBenutzung(const wchar_t* faehigkeit);
 
 } // namespace wd

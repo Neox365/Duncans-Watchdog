@@ -24,7 +24,7 @@ bool Laeuft(const std::wstring& datei) {
     return gefunden;
 }
 
-void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector<std::wstring>& r) {
+void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector<GeraetNutzer>& r) {
     HKEY h = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, schluessel.c_str(), 0, KEY_READ, &h) != ERROR_SUCCESS) return;
     for (DWORD i = 0;; ++i) {
@@ -41,23 +41,24 @@ void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector
             RegGetValueW(h, name, L"LastUsedTimeStop", RRF_RT_REG_QWORD, nullptr, &stopp, &g2) != ERROR_SUCCESS)
             continue;
         if (start == 0 || stopp != 0) continue;
-        std::wstring anzeige = name;
+        std::wstring anzeige = name, pfad;
         if (nichtVerpackt) {
             std::replace(anzeige.begin(), anzeige.end(), L'#', L'\\');
+            pfad = anzeige;
             anzeige = DateiName(anzeige);
             if (!Laeuft(anzeige)) continue;
         } else {
             anzeige = anzeige.substr(0, anzeige.find(L'_'));
         }
-        r.push_back(anzeige);
+        r.push_back({anzeige, pfad});
     }
     RegCloseKey(h);
 }
 
 } // namespace
 
-std::vector<std::wstring> GeraetInBenutzung(const wchar_t* faehigkeit) {
-    std::vector<std::wstring> r;
+std::vector<GeraetNutzer> GeraetInBenutzung(const wchar_t* faehigkeit) {
+    std::vector<GeraetNutzer> r;
     Durchsuchen(std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\") + faehigkeit,
                 false, r);
     return r;

@@ -74,6 +74,7 @@ inline uint32_t KategorieFarbe(Kategorie k) {
     case Kategorie::Autostart: return farbe::Alarm;
     case Kategorie::Prozess:   return farbe::Warnung;
     case Kategorie::Netzwerk:  return farbe::Akzent;
+    case Kategorie::Geraet:    return farbe::Alarm;
     default:                   return farbe::Schlafend;
     }
 }

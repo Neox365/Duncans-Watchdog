@@ -28,7 +28,7 @@ namespace wd {
 
 class WhitelistManager;
 
-enum class Kategorie { System, Autostart, Prozess, Netzwerk };
+enum class Kategorie { System, Autostart, Prozess, Netzwerk, Geraet };
 enum class Schwere { Info, Warnung, Alarm };
 enum class SignaturStatus { Unbekannt, Signiert, Unsigniert, Ungueltig };
 enum class Sensor { Autostart = 0, Prozess = 1, Netzwerk = 2 };
@@ -160,6 +160,7 @@ private:
     void ProzessSchleife(std::stop_token st);
     void NetzwerkSchleife(std::stop_token st);
 
+    void GeraetePruefen();   // Mikrofon- und Kamerazugriffe unbekannter Programme
     void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
     HerkunftErmittler m_herkunft; // nur im Prozess-Thread
     mutable std::mutex m_startMutex;
