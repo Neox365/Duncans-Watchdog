@@ -109,7 +109,14 @@ private:
     void Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm);
 
     void HundAnimieren();         // zeichnet nur den Hund der Status-Karte neu
+    void HundTimerStellen();      // Animations-Timer starten, takten oder ganz stoppen
+    void HundTimerStoppen();
+    UINT m_hundTakt = 0;          // 0 = Timer aus
     void HintergrundMerken(HDC quelle);
+    void IconZeigen(bool bellend); // Tray- und Fenster-Icon setzen
+    void IconTimerStellen();       // läuft nur bei ungesehenem Alarm
+    HICON m_bellIcon = nullptr, m_bellIconGross = nullptr;
+    bool m_bellt = false;
     void DpiAnwenden(UINT dpi);
     void IconsErzeugen();
     void IconsFreigeben();

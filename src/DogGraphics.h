@@ -27,22 +27,31 @@ const wchar_t* ZustandsText(HundZustand z);    // "Wachhund aktiv – Alles ruhi
 struct HundPose {
     bool blinzeln = false;
     float ohr = 0;    // 0..1: Zucken des rechten Ohrs
-    float welle = 0;  // 0..1: Pulsieren der Bellwellen
     float traum = 0;  // 0..1: Aufsteigen der "Zz"
+    bool knurrt = false;   // lebendige Knurr-/Bell-Darstellung (sonst Standbild)
+    float maul = 0;        // 0..1: wie weit die Schnauze offen ist
+    float ruck = 0;        // 0..1: Kopfruck und aufgestellte Ohren beim Bellen
+    float zitterX = 0, zitterY = 0; // Vibrieren des Kopfes (Rastereinheiten)
+    float welle = -1;      // 0..1: Verlauf der Schallwellen, -1 = keine
     bool operator==(const HundPose&) const = default;
 };
+
+// Takt des Bellens: alle kBellPeriode ms zwei Stöße ("Wuff-Wuff"). Header und Icons nutzen denselben.
+inline constexpr unsigned kBellPeriode = 3200, kBellDauer = 260, kBellZweiter = 320;
+bool BelltGerade(unsigned long long ms);
+unsigned MsBisBellwechsel(unsigned long long ms); // bis der Stoß beginnt oder endet
 
 // Pose zum Zeitpunkt ms (z. B. GetTickCount64)
 HundPose PoseBerechnen(HundZustand z, unsigned long long ms);
 
 // Abzeichen (dunkler Hintergrund + Hund) in Pixelgröße, für Tray- und Programm-Icon
-void HundAbzeichenZeichnen(Gdiplus::Graphics& g, int groesse, HundZustand z);
+void HundAbzeichenZeichnen(Gdiplus::Graphics& g, int groesse, HundZustand z, bool bellend = false);
 
 // Zeichnet den Hundekopf in das Quadrat 'bereich'.
 //  mitDetails: Bell-Schallwellen (Alarm) bzw. "Zz" (Schlafend) – nur für große Darstellungen.
 void HundZeichnen(Gdiplus::Graphics& g, const Gdiplus::RectF& bereich, HundZustand z, bool mitDetails, const HundPose& pose = {});
 
 // Erzeugt ein Icon (Tray / Fenster) mit dunklem Abzeichen-Hintergrund. Aufrufer gibt es mit DestroyIcon frei.
-HICON HundIconErzeugen(HundZustand z, int groesse);
+HICON HundIconErzeugen(HundZustand z, int groesse, bool bellend = false);
 
 } // namespace wd

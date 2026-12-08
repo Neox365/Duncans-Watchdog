@@ -27,7 +27,7 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 | Alarm | `#F38BA8` | Alarm! Verdächtige Änderung gemeldet |
 | Schlafend | `#6C7086` | Wachhund pausiert |
 
-Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per GDI+ als Vektorgrafik gezeichnet – es gibt keine Bilddateien. Auch das `.exe`-Icon entsteht beim Bauen aus derselben Grafik. In der Status-Karte blinzelt der Hund, zuckt mit dem Ohr, zeigt beim Alarm pulsierende Bellwellen und träumt.
+Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per GDI+ als Vektorgrafik gezeichnet – es gibt keine Bilddateien. Auch das `.exe`-Icon entsteht beim Bauen aus derselben Grafik. In der Status-Karte blinzelt der Hund, knurrt bei „Aufmerksam“, bellt bei Alarm sichtbar („Wuff-Wuff“, auch im Tray- und Taskleisten-Icon), zeigt beim Alarm pulsierende Bellwellen und träumt.
 
 ## Bedienung
 

@@ -21,6 +21,28 @@ void MainWindow::HintergrundMerken(HDC quelle) {
     ReleaseDC(m_hwnd, fenster);
 }
 
+void MainWindow::HundTimerStoppen() {
+    if (m_hundTakt) KillTimer(m_hwnd, intern::kTimerHund);
+    m_hundTakt = 0;
+}
+
+void MainWindow::HundTimerStellen() {
+    // m_hundRect ist leer, wenn ein anderer Tab oder eine Überlagerung zu sehen ist
+    if (IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd) || m_zustand == HundZustand::Schlafend) {
+        HundTimerStoppen();
+        return;
+    }
+    UINT takt = 33; // Knurren und Bellen: rund 30 Bilder pro Sekunde
+    if (m_zustand == HundZustand::Wachsam) { // nur zum Blinzeln kurz aufwachen
+        const UINT phase = static_cast<UINT>(GetTickCount64() % 4200);
+        takt = (phase < 150 ? 150 - phase : 4200 - phase) + 15;
+    } else if (m_hundTakt == 33) {
+        return; // läuft schon
+    }
+    SetTimer(m_hwnd, intern::kTimerHund, takt, nullptr);
+    m_hundTakt = takt;
+}
+
 void MainWindow::HundAnimieren() {
     // Nur wenn der Hund wirklich zu sehen ist und sich etwas ändert
     if (m_tab != 0 || !m_hundHintergrund || IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;

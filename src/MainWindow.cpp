@@ -68,7 +68,6 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     TrayHinzufuegen();
     ZustandAktualisieren();
     SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
-    SetTimer(m_hwnd, kTimerHund, 50, nullptr);
 
     if (!imTrayStarten && !e.einrichtungErledigt) {
         for (const auto& p : m_engine.UnbekannteProgramme()) m_lernen.emplace_back(p, false);
@@ -110,6 +109,8 @@ void MainWindow::IconsErzeugen() {
         m_grosseIcons[i] = HundIconErzeugen(static_cast<HundZustand>(i), std::max(gross, 32));
     }
     m_ballonIcon = HundIconErzeugen(HundZustand::Alarm, std::max(gross * 2, 64));
+    m_bellIcon = HundIconErzeugen(HundZustand::Alarm, std::max(klein, 16), true);
+    m_bellIconGross = HundIconErzeugen(HundZustand::Alarm, std::max(gross, 32), true);
 }
 
 void MainWindow::IconsFreigeben() {
@@ -119,7 +120,9 @@ void MainWindow::IconsFreigeben() {
         m_trayIcons[i] = m_grosseIcons[i] = nullptr;
     }
     if (m_ballonIcon) DestroyIcon(m_ballonIcon);
-    m_ballonIcon = nullptr;
+    if (m_bellIcon) DestroyIcon(m_bellIcon);
+    if (m_bellIconGross) DestroyIcon(m_bellIconGross);
+    m_ballonIcon = m_bellIcon = m_bellIconGross = nullptr;
 }
 
 // ===========================================================================
@@ -154,7 +157,12 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND:
         return 1;
 
+    case WM_SHOWWINDOW:
+        if (!wp) HundTimerStoppen(); // im Tray läuft keine Animation
+        break;
+
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED) HundTimerStoppen();
         InvalidateRect(m_hwnd, nullptr, FALSE);
         return 0;
 
@@ -280,7 +288,16 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_TIMER:
-        if (wp == kTimerHund) HundAnimieren();
+        if (wp == kTimerIcon) {
+            const bool soll = BelltGerade(GetTickCount64());
+            if (soll != m_bellt) IconZeigen(soll);
+            IconTimerStellen();
+            return 0;
+        }
+        if (wp == kTimerHund) {
+            HundAnimieren();
+            HundTimerStellen();
+        }
         if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd)) {
             m_geraete.clear();
             for (const auto& [art, name] : {std::pair{L"microphone", L"Mikrofon: "}, std::pair{L"webcam", L"Kamera: "}}) {
@@ -314,6 +331,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         KillTimer(m_hwnd, kTimerSekunde);
         KillTimer(m_hwnd, kTimerHund);
+        KillTimer(m_hwnd, kTimerIcon);
         PostQuitMessage(0);
         return 0;
 
@@ -712,10 +730,29 @@ HundZustand MainWindow::ZustandBerechnen() const {
 
 void MainWindow::ZustandAktualisieren() {
     m_zustand = ZustandBerechnen();
-    int i = static_cast<int>(m_zustand);
-    SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_trayIcons[i]));
-    SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_grosseIcons[i]));
+    IconZeigen(false); // "Gesehen"/"Log leeren" beenden das Bellen sofort
     TrayAktualisieren();
+    IconTimerStellen();
+}
+
+void MainWindow::IconZeigen(bool bellend) {
+    m_bellt = bellend && m_zustand == HundZustand::Alarm;
+    const int i = static_cast<int>(m_zustand);
+    SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_bellt ? m_bellIcon : m_trayIcons[i]));
+    SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_bellt ? m_bellIconGross : m_grosseIcons[i]));
+    if (!m_nid.hWnd) return;
+    m_nid.uFlags = NIF_ICON | NIF_SHOWTIP;
+    m_nid.hIcon = m_bellt ? m_bellIcon : m_trayIcons[i];
+    Shell_NotifyIconW(NIM_MODIFY, &m_nid);
+}
+
+void MainWindow::IconTimerStellen() {
+    if (m_zustand != HundZustand::Alarm) {
+        KillTimer(m_hwnd, kTimerIcon);
+        return;
+    }
+    // Nur an den Umschaltpunkten aufwachen (viermal je 3,2 s)
+    SetTimer(m_hwnd, kTimerIcon, MsBisBellwechsel(GetTickCount64()) + 5, nullptr);
 }
 
 void MainWindow::Zeigen(int tab) {
@@ -762,7 +799,7 @@ void MainWindow::TrayHinzufuegen() {
 void MainWindow::TrayAktualisieren() {
     if (!m_nid.hWnd) return;
     m_nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-    m_nid.hIcon = m_trayIcons[static_cast<int>(m_zustand)];
+    m_nid.hIcon = m_bellt ? m_bellIcon : m_trayIcons[static_cast<int>(m_zustand)];
     std::wstring tip = std::wstring(L"Duncan's Watchdog\n") + ZustandsText(m_zustand);
     wcsncpy_s(m_nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &m_nid);

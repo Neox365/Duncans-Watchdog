@@ -70,16 +70,44 @@ void Spiegeln(const PointF (&quelle)[N], PointF (&ziel)[N]) {
 
 } // namespace
 
+bool BelltGerade(unsigned long long ms) {
+    const unsigned t = static_cast<unsigned>(ms % kBellPeriode);
+    return t < kBellDauer || (t >= kBellZweiter && t < kBellZweiter + kBellDauer);
+}
+
+unsigned MsBisBellwechsel(unsigned long long ms) {
+    const unsigned t = static_cast<unsigned>(ms % kBellPeriode);
+    for (unsigned grenze : {kBellDauer, kBellZweiter, kBellZweiter + kBellDauer})
+        if (t < grenze) return grenze - t;
+    return kBellPeriode - t;
+}
+
 HundPose PoseBerechnen(HundZustand z, unsigned long long ms) {
     HundPose p;
-    if (z == HundZustand::Schlafend) {
-        p.traum = static_cast<float>(ms % 2800 / 100) / 28.0f; // 10 Bilder pro Sekunde reichen
-        return p;
-    }
+    if (z == HundZustand::Schlafend) return p; // schläft ruhig, ohne Timer
     p.blinzeln = ms % 4200 < 150;
-    const auto zucken = ms % 6700;
-    if (zucken >= 2000 && zucken < 2300) p.ohr = std::sin((zucken - 2000) / 300.0f * 3.14159265f);
-    if (z == HundZustand::Alarm) p.welle = static_cast<float>(ms % 800 / 50) / 16.0f;
+    if (z == HundZustand::Wachsam) return p;
+
+    // Knurren: leicht offene Schnauze, schnelles Zittern
+    p.knurrt = true;
+    p.maul = 0.25f;
+    static const float muster[][2] = {{0.9f, 0.0f}, {-0.8f, 0.5f}, {0.3f, -0.7f}, {-0.9f, -0.2f}, {0.7f, 0.6f}, {-0.2f, -0.5f}};
+    const auto bild = (ms / 33) % std::size(muster);
+    p.zitterX = muster[bild][0];
+    p.zitterY = muster[bild][1];
+
+    if (z == HundZustand::Alarm) {
+        const auto t = ms % kBellPeriode; // alle 3,2 s ein "Wuff-Wuff"
+        for (unsigned start : {0u, kBellZweiter}) {
+            if (t < start || t >= start + kBellDauer) continue;
+            const float k = std::sin((t - start) / static_cast<float>(kBellDauer) * 3.14159265f);
+            p.maul = 0.25f + 0.75f * k;
+            p.ruck = k;
+            p.zitterX = p.zitterY = 0;
+            p.blinzeln = false;
+        }
+        if (t < 1000) p.welle = t / 1000.0f;
+    }
     return p;
 }
 
@@ -106,9 +134,18 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     Pen kontur(GdiFarbe(grund), 2.6f);
     kontur.SetLineJoin(LineJoinRound);
 
+    // Kopf zittert beim Knurren und ruckt beim Bellen nach vorne/oben
+    const GraphicsState ohneKopfbewegung = g.Save();
+    if (pose.knurrt) {
+        const float vor = 1.0f + 0.05f * pose.ruck;
+        g.TranslateTransform(50.0f + pose.zitterX, 55.0f + pose.zitterY - 4.0f * pose.ruck);
+        g.ScaleTransform(vor, vor);
+        g.TranslateTransform(-50.0f, -55.0f);
+    }
+
     // --- Ohren ---------------------------------------------------------------------
-    const PointF ohrL[] = {{14, 1}, {45, 25}, {22, 44}};
-    const PointF innenL[] = {{19, 10}, {37, 27}, {25, 37}};
+    PointF ohrL[] = {{14, 1}, {45, 25}, {22, 44}};
+    PointF innenL[] = {{19, 10}, {37, 27}, {25, 37}};
     PointF ohrR[3], innenR[3];
     Spiegeln(ohrL, ohrR);
     Spiegeln(innenL, innenR);
@@ -126,8 +163,15 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     } else {
         ohrR[0].X += pose.ohr * 6.0f; // Zucken: Spitze des rechten Ohrs kippt
         ohrR[0].Y += pose.ohr * 5.0f;
-        innenR[0].X += pose.ohr * 4.5f;
+        innenR[0].X += pose.ohr * 4.5f - 3.0f * pose.ruck;
+        innenR[0].Y -= 5.0f * pose.ruck;
+        innenL[0].X += 3.0f * pose.ruck;
+        innenL[0].Y -= 5.0f * pose.ruck;
         innenR[0].Y += pose.ohr * 3.5f;
+        const float auf = pose.ruck; // beim Bellen stellen sich die Ohren auf
+        ohrL[0] = PointF(14 + 4 * auf, 1 - 6 * auf);
+        ohrR[0].X -= 4 * auf;
+        ohrR[0].Y -= 6 * auf;
         Vieleck(g, fuellung, &kontur, ohrL);
         Vieleck(g, fuellung, &kontur, ohrR);
         Vieleck(g, fuellungDunkel, nullptr, innenL);
@@ -191,8 +235,34 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     }
     }
 
+    // Zusammengezogene Augenbrauen beim Knurren
+    if (pose.knurrt) {
+        Pen braue(GdiFarbe(grund), 3.4f);
+        braue.SetStartCap(LineCapRound);
+        braue.SetEndCap(LineCapRound);
+        const float tief = 1.5f * pose.ruck;
+        g.DrawLine(&braue, 29.0f, 35.5f, 45.0f, 41.0f + tief);
+        g.DrawLine(&braue, 71.0f, 35.5f, 55.0f, 41.0f + tief);
+    }
+
     // --- Nase und Maul ------------------------------------------------------------
-    if (z == HundZustand::Alarm) {
+    if (pose.knurrt) {
+        const float unten = 77.0f + 11.0f * pose.maul;
+        const PointF kiefer[] = {{40, 73}, {60, 73}, {56, unten + 3}, {44, unten + 3}};
+        Vieleck(g, fuellungDunkel, &kontur, kiefer);
+        const PointF rachen[] = {{42, 74}, {58, 74}, {54.5f, unten}, {45.5f, unten}};
+        Vieleck(g, grundPinsel, nullptr, rachen);
+        SolidBrush zahn(GdiFarbe(farbe::Text));
+        const float lang = 3.0f + 2.5f * pose.maul;
+        const PointF obenL[] = {{43, 74}, {47.5f, 74}, {45, 74 + lang}};
+        const PointF obenR[] = {{52.5f, 74}, {57, 74}, {55, 74 + lang}};
+        const PointF untenL[] = {{46, unten}, {49, unten}, {47.5f, unten - lang * 0.6f}};
+        const PointF untenR[] = {{51, unten}, {54, unten}, {52.5f, unten - lang * 0.6f}};
+        Vieleck(g, zahn, nullptr, obenL);
+        Vieleck(g, zahn, nullptr, obenR);
+        Vieleck(g, zahn, nullptr, untenL);
+        Vieleck(g, zahn, nullptr, untenR);
+    } else if (z == HundZustand::Alarm) {
         // Geöffnetes, bellendes Maul mit Zähnen
         const PointF maul[] = {{42, 74}, {58, 74}, {55, 84}, {45, 84}};
         Vieleck(g, grundPinsel, nullptr, maul);
@@ -208,6 +278,8 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     nase.AddBezier(PointF(50, 75), PointF(48, 75), PointF(44, 73), PointF(44, 69));
     nase.CloseFigure();
     g.FillPath(&grundPinsel, &nase);
+
+    if (pose.knurrt) g.TranslateTransform(0.0f, 8.0f * pose.maul);
 
     // --- Halsband: gebogenes Band unter dem Kinn, mit Nieten und Marke -------------
     {
@@ -232,12 +304,26 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     g.DrawEllipse(&kontur, 44.0f, 85.0f, 12.0f, 12.0f);
     g.FillEllipse(&grundPinsel, 48.5f, 89.5f, 3.0f, 3.0f);
 
+    g.Restore(ohneKopfbewegung);
+
+    // --- Schallwellen beim Bellen (rechts, leuchten auf und verblassen) -----------
+    if (mitDetails && pose.knurrt && pose.welle >= 0) {
+        for (int i = 0; i < 3; ++i) {
+            const float t = (pose.welle - i * 0.14f) / 0.65f;
+            if (t <= 0 || t >= 1) continue;
+            Pen bogen(GdiFarbe(farbe::Alarm, static_cast<BYTE>(255 * std::sin(t * 3.14159265f))), 3.4f);
+            bogen.SetStartCap(LineCapRound);
+            bogen.SetEndCap(LineCapRound);
+            const float r = 34.0f + i * 9.0f + 5.0f * t;
+            g.DrawArc(&bogen, 62 - r, 60 - r, 2 * r, 2 * r, -27.0f, 54.0f);
+        }
+    }
+
     // --- Details für große Darstellung -----------------------------------------------
-    if (mitDetails && z == HundZustand::Alarm) {
+    if (mitDetails && z == HundZustand::Alarm && !pose.knurrt) {
         // Bell-Schallwellen links und rechts
         for (int i = 0; i < 2; ++i) {
-            const float puls = 0.5f + 0.5f * std::cos((pose.welle - i * 0.3f) * 6.2831853f);
-            Pen welle(GdiFarbe(haupt, static_cast<BYTE>((i == 0 ? 230 : 160) * (0.35f + 0.65f * puls))), 3.2f);
+            Pen welle(GdiFarbe(haupt, static_cast<BYTE>(i == 0 ? 230 : 140)), 3.2f);
             welle.SetStartCap(LineCapRound);
             welle.SetEndCap(LineCapRound);
             float r = 52.0f + i * 9.0f;
@@ -258,19 +344,19 @@ void HundZeichnen(Graphics& g, const RectF& bereich, HundZustand z, bool mitDeta
     g.Restore(zustand);
 }
 
-HICON HundIconErzeugen(HundZustand z, int groesse) {
+HICON HundIconErzeugen(HundZustand z, int groesse, bool bellend) {
     if (groesse < 16) groesse = 16;
     Bitmap bild(groesse, groesse, PixelFormat32bppARGB);
     {
         Graphics g(&bild);
-        HundAbzeichenZeichnen(g, groesse, z);
+        HundAbzeichenZeichnen(g, groesse, z, bellend);
     }
     HICON icon = nullptr;
     bild.GetHICON(&icon);
     return icon;
 }
 
-void HundAbzeichenZeichnen(Graphics& g, int groesse, HundZustand z) {
+void HundAbzeichenZeichnen(Graphics& g, int groesse, HundZustand z, bool bellend) {
         g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
         g.Clear(Color(0, 0, 0, 0));
@@ -288,7 +374,19 @@ void HundAbzeichenZeichnen(Graphics& g, int groesse, HundZustand z) {
         g.FillPath(&hg, &abzeichen);
 
         const float innen = s * 0.08f;
-        HundZeichnen(g, RectF(innen, innen * 0.8f, s - 2 * innen, s - 2 * innen), z, false);
+        HundPose pose;
+        if (bellend) {
+            pose.knurrt = true;
+            pose.maul = 1.0f;
+            pose.ruck = 0.8f;
+        }
+        HundZeichnen(g, RectF(innen, innen * 0.8f, s - 2 * innen, s - 2 * innen), z, false, pose);
+        if (bellend) { // Alarm-Punkt oben rechts, mit hellem Ring auch in 16 px erkennbar
+            const float d = s * 0.40f;
+            SolidBrush ring(GdiFarbe(0xFFFFFF)), punkt(GdiFarbe(0xE5173F));
+            g.FillEllipse(&ring, s - d, 0.0f, d, d);
+            g.FillEllipse(&punkt, s - d * 0.86f, d * 0.14f, d * 0.72f, d * 0.72f);
+        }
 }
 
 } // namespace wd

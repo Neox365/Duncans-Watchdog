@@ -144,6 +144,8 @@ void MainWindow::Zeichnen(HDC hdc) {
     DeleteObject(bmp);
     DeleteDC(mem);
 
+    HundTimerStellen(); // Tab, Zustand oder Sichtbarkeit können sich geändert haben
+
     // Hover-Index nach dem Neuaufbau der Klickbereiche aktualisieren
     m_hoverIndex = AktuellerBereich(m_maus);
 }
