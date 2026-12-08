@@ -39,7 +39,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, Gesehen, StartFilter, StartDetails,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -91,6 +91,7 @@ private:
     // --- Logik ------------------------------------------------------------------
     void Klicken(const Klickbereich& b);
     void EreignisseAbholen();
+    void QuarantaeneFragen(const std::wstring& pfad);
     void BerichtExportieren();    // Funde und Startprotokoll als Textdatei
     void VerlaufLaden();          // data\verlauf.json – Funde überleben Neustarts
     void VerlaufSpeichern() const;

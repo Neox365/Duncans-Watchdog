@@ -1,6 +1,7 @@
 // MainWindowAnsichten.cpp – die vier Tabs
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Quarantaene.h"
 
 using namespace Gdiplus;
 
@@ -167,6 +168,8 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
     if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
+    if (!e.vertraut && e.schwere != Schwere::Info && QuarantaeneErlaubt(e.pfad))
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Quarantäne", Gefahr, Aktion::InQuarantaene, e.id, 0, e.pfad) - S(8);
     if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, e.id, 0,
                            OrdnerVon(e.pfad)) - S(8);
@@ -598,6 +601,27 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
         for (const auto& p : programme) eintrag(p, false);
     }
     y += liste.Height;
+
+    // --- Quarantäne -----------------------------------------------------------------
+    y += S(28);
+    Text(g, L"Quarantäne", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
+    y += S(36);
+    const auto gefangen = QuarantaeneListe();
+    if (gefangen.empty()) {
+        Text(g, L"Leer. Verdächtige Dateien kannst du direkt an einem Fund hierher verschieben.", m_schrift.klein.get(),
+             farbe::TextGedimmt, RectF(x0, y, b, S(20)));
+        y += S(24);
+    } else {
+        for (const auto& q : gefangen) {
+            RectF zeile(x0, y, b, S(54));
+            RundFuellen(g, zeile, S(10), GdiFarbe(farbe::Karte));
+            float kl = Knopf(g, x0 + b - S(14), y + S(13), L"Endgültig löschen", Gefahr, Aktion::EndgueltigLoeschen, 0, 0, q.datei) - S(8);
+            kl = Knopf(g, kl, y + S(13), L"Wiederherstellen", Sekundaer, Aktion::Wiederherstellen, 0, 0, q.datei) - S(12);
+            Text(g, q.original, m_schrift.normalText.get(), farbe::Text, RectF(x0 + S(18), y + S(7), kl - x0 - S(18), S(22)), true);
+            Text(g, L"Gefangen am " + q.zeit, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0 + S(18), y + S(30), kl - x0 - S(18), S(18)));
+            y += S(62);
+        }
+    }
 
     // --- Installation -------------------------------------------------------------
     y += S(28);

@@ -1,6 +1,7 @@
 // MainWindow.cpp – Fenster, Eingaben, Logik und System-Tray
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Quarantaene.h"
 
 using namespace Gdiplus;
 
@@ -462,6 +463,24 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::InQuarantaene:
+        QuarantaeneFragen(b.text);
+        break;
+    case Aktion::Wiederherstellen: {
+        std::wstring fehler;
+        if (!QuarantaeneWiederherstellen(b.text, fehler)) MessageBoxW(m_hwnd, fehler.c_str(), L"Quarantäne", MB_ICONERROR);
+        break;
+    }
+    case Aktion::EndgueltigLoeschen: {
+        const std::wstring datei = b.text;
+        if (MessageBoxW(m_hwnd, L"Diese Datei endgültig löschen? Das lässt sich nicht rückgängig machen.", L"Quarantäne",
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+            break;
+        std::wstring fehler;
+        if (!QuarantaeneLoeschen(datei, fehler)) MessageBoxW(m_hwnd, fehler.c_str(), L"Quarantäne", MB_ICONERROR);
+        else BissStarten(m_zustand);
+        break;
+    }
     case Aktion::Exportieren:
         BerichtExportieren();
         break;
@@ -701,6 +720,24 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
     if (!geklappt) MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
     if (m_tab == 2) AutostartListeLaden();
     if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
+}
+
+void MainWindow::QuarantaeneFragen(const std::wstring& pfad) {
+    const std::wstring p = pfad; // Kopie: während der Rückfrage kann sich die Liste ändern
+    const std::wstring frage = L"Diese Datei in die Quarantäne verschieben?\n\n" + p +
+                               L"\n\nLäuft sie gerade, wird sie vorher beendet. Unter „Einstellungen“ kannst du sie wiederherstellen.";
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Quarantäne", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    std::wstring fehler;
+    if (!QuarantaeneAufnehmen(p, fehler)) {
+        MessageBoxW(m_hwnd, fehler.c_str(), L"Quarantäne", MB_ICONERROR);
+        return;
+    }
+    const HundZustand vorher = m_zustand;
+    std::erase_if(m_ereignisse, [&](const Ereignis& e) { return Klein(e.pfad) == Klein(p); });
+    ZustandAktualisieren();
+    VerlaufSpeichern();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+    BissStarten(vorher);
 }
 
 void MainWindow::BerichtExportieren() {
