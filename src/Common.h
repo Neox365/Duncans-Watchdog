@@ -7,7 +7,7 @@
 #include <cstdint>
 
 #ifndef WATCHDOG_VERSION
-#define WATCHDOG_VERSION L"0.3.0"
+#define WATCHDOG_VERSION L"0.3.1"
 #endif
 
 namespace wd {

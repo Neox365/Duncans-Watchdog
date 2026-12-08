@@ -692,7 +692,7 @@ void MainWindow::EreignisseAbholen() {
     while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
 
     // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
-    if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(122) + S(10));
+    if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(144) + S(10));
 
     if (neueAlarme == 0 && !geraetWarnung.empty()) Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, true);
     if (neueAlarme > 0 && m_whitelist.HoleEinstellungen().benachrichtigungen) {

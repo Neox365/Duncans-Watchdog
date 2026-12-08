@@ -1,6 +1,7 @@
 // MainWindowAnsichten.cpp – die vier Tabs
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Erklaerung.h"
 #include "Quarantaene.h"
 
 using namespace Gdiplus;
@@ -111,7 +112,7 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
 
     m_listenRect = RectF(rand, ly + S(36), breite - 2 * rand, std::max(S(40), hoehe - (ly + S(36)) - S(18)));
 
-    const float kh = S(122), abstand = S(10);
+    const float kh = S(144), abstand = S(10);
     m_inhaltHoehe = static_cast<float>(sichtbar.size()) * (kh + abstand);
 
     if (sichtbar.empty() && !m_ereignisse.empty()) {
@@ -208,6 +209,9 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         Text(g, e.pfad, m_schrift.klein.get(), Mischen(farbe::Text, farbe::TextGedimmt, 0.45f), RectF(x0, y, tb, S(18)), true);
         y += S(22);
     }
+    // Letzte Zeile: "Ist das schlimm?"
+    Text(g, Einschaetzung(e), m_schrift.badge.get(), e.schwere == Schwere::Alarm && !e.vertraut ? farbe::Warnung : farbe::Sicher,
+         RectF(x0, karte.Y + S(116), tb, S(18)));
     if (!e.ursache.empty())
         Text(g, L"Warum: " + e.ursache, m_schrift.klein.get(), farbe::Akzent, RectF(x0, y, tb, S(18)));
     else if (!e.detail.empty())

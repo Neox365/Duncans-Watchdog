@@ -1,6 +1,7 @@
 // MainWindowDialoge.cpp – Details, Lernmodus und Hunde-Animation
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Erklaerung.h"
 
 using namespace Gdiplus;
 
@@ -165,6 +166,7 @@ void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
     std::wstring signatur = SignaturText(d.e.signatur);
     if (!d.e.signatur.herausgeber.empty()) signatur += L" von " + d.e.signatur.herausgeber;
     const std::pair<const wchar_t*, std::wstring> zeilen[] = {
+        {L"Ist das schlimm?", Einschaetzung(d.e)},
         {L"Datei", d.e.pfad},
         {L"Signatur", signatur},
         {L"Größe", d.groesse},

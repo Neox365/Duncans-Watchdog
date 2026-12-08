@@ -973,7 +973,9 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         e.detail = L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
     } else if (kritisch) {
         const bool nurAppData = !Enthaelt(klein, L"\\temp\\") && !Enthaelt(klein, L"\\downloads\\");
-        e.schwere = nurAppData ? Schwere::Info : Schwere::Warnung;
+        // Microsoft-Updates entpacken sich ständig in neue Temp-Ordner
+        const bool microsoft = sig.herausgeber == L"Microsoft Corporation" || sig.herausgeber == L"Microsoft Windows";
+        e.schwere = nurAppData || (microsoft && Enthaelt(klein, L"\\temp\\")) ? Schwere::Info : Schwere::Warnung;
         e.titel = L"Programm aus kritischem Ordner gestartet: " + exeName;
         e.detail = L"Signiert von " + (sig.herausgeber.empty() ? std::wstring(L"unbekannt") : sig.herausgeber) +
                    L", startet aber aus Temp, Downloads oder AppData\\Roaming.";
