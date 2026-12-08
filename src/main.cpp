@@ -5,6 +5,7 @@
 #include "Common.h"
 #include "Log.h"
 #include "MainWindow.h"
+#include "Updater.h"
 #include "WatchdogEngine.h"
 #include "WhitelistManager.h"
 
@@ -33,6 +34,8 @@ int WINAPI wWinMain(HINSTANCE instanz, HINSTANCE, PWSTR befehlszeile, int) {
         if (mutex) CloseHandle(mutex);
         return 0;
     }
+
+    wd::AlteVersionAufraeumen(); // Rest eines früheren Updates
 
     // Eigene Prozess-Priorität senken: der Wachhund soll nie spürbar bremsen
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);

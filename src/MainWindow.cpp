@@ -190,7 +190,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-        mmi->ptMinTrackSize.x = static_cast<LONG>(S(1000));
+        mmi->ptMinTrackSize.x = static_cast<LONG>(S(1040));
         mmi->ptMinTrackSize.y = static_cast<LONG>(S(600));
         return 0;
     }
@@ -303,7 +303,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == VK_HOME) Scrollen(-1e9f);
         else if (wp == VK_END) Scrollen(1e9f);
         else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
-            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 4 : 1)) % 5;
+            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 5 : 1)) % 6;
             if (m_tab == 2) AutostartListeLaden();
             InvalidateRect(m_hwnd, nullptr, FALSE);
         }
@@ -385,12 +385,16 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         if (m_tab == 1) InvalidateRect(m_hwnd, nullptr, FALSE);
         return 0;
     }
+    if (msg == WM_APP_UPDATE) {
+        UpdateFertig();
+        return 0;
+    }
     if (msg == WM_APP_ZEIGEN) {
         Zeigen();
         return 0;
     }
     if (msg == WM_APP_TAB) {
-        Zeigen(static_cast<int>(wp) % 5);
+        Zeigen(static_cast<int>(wp) % 6);
         return 0;
     }
     if (msg == WM_APP_TRAY) {
@@ -463,6 +467,15 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::Vertrauen:
         VertrauenHinzufuegen(b.text);
         break;
+    case Aktion::UpdatePruefen:
+        UpdateStarten(false);
+        break;
+    case Aktion::UpdateHolen: {
+        const std::wstring frage = L"Version " + m_update.version +
+                                   L" von GitHub laden, einsetzen und den Wachhund neu starten?\n\nWhitelist, Einstellungen und Log bleiben erhalten.";
+        if (MessageBoxW(m_hwnd, frage.c_str(), L"Update installieren", MB_YESNO | MB_ICONQUESTION) == IDYES) UpdateStarten(true);
+        break;
+    }
     case Aktion::InQuarantaene:
         QuarantaeneFragen(b.text);
         break;
@@ -720,6 +733,37 @@ void MainWindow::AutostartUmschalten(int ort, const std::wstring& name) {
     if (!geklappt) MessageBoxW(m_hwnd, fehler.c_str(), L"Autostart", MB_ICONERROR);
     if (m_tab == 2) AutostartListeLaden();
     if (geklappt && aktiv) BissStarten(m_zustand); // nur beim Deaktivieren
+}
+
+void MainWindow::UpdateStarten(bool installieren) {
+    if (m_updateLaeuft) return;
+    m_updateLaeuft = true;
+    m_updateMeldung = installieren ? L"Lädt und prüft das Update …" : L"Der Spürhund folgt der Fährte zu GitHub …";
+    m_threadInfo = m_update;
+    m_threadFehler.clear();
+    m_threadInstalliert = false;
+    m_updateThread = std::jthread([this, installieren, hwnd = m_hwnd] {
+        if (installieren) m_threadInstalliert = UpdateInstallieren(m_threadInfo, m_threadFehler);
+        else m_threadInfo = UpdateSuchen();
+        PostMessageW(hwnd, WM_APP_UPDATE, installieren ? 1 : 0, 0);
+    });
+}
+
+void MainWindow::UpdateFertig() {
+    if (m_updateThread.joinable()) m_updateThread.join();
+    m_updateLaeuft = false;
+    if (m_threadInstalliert) {
+        ShellExecuteW(nullptr, L"open", EigenerExePfad().c_str(), L"--nach-installation", nullptr, SW_SHOWNORMAL);
+        Beenden();
+        return;
+    }
+    if (!m_threadFehler.empty()) {
+        m_updateMeldung = m_threadFehler;
+    } else {
+        m_update = m_threadInfo;
+        m_updateMeldung = m_update.meldung;
+    }
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void MainWindow::QuarantaeneFragen(const std::wstring& pfad) {

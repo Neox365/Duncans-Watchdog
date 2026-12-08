@@ -133,6 +133,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         case 1: NetzwerkZeichnen(g, fw, fh); break;
         case 2: AutostartZeichnen(g, fw, fh); break;
         case 4: StartsZeichnen(g, fw, fh); break;
+        case 5: HilfeZeichnen(g, fw, fh); break;
         default: EinstellungenZeichnen(g, fw, fh); break;
         }
         ScrollleisteZeichnen(g);
@@ -168,10 +169,10 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
 
     // Tabs oben rechts
     float x = breite - S(20);
-    for (int platz = 4; platz >= 0; --platz) {
+    for (int platz = 5; platz >= 0; --platz) {
         const int i = kTabFolge[platz];
         std::wstring name = kTabNamen[i];
-        float tb = TextBreite(g, name, m_schrift.fett.get()) + S(32);
+        float tb = TextBreite(g, name, m_schrift.fett.get()) + S(26);
 
         // Zähler offener Alarme/Warnungen am Alarm-Log-Tab
         size_t offen = 0;
@@ -189,7 +190,7 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
         if (aktiv) RundFuellen(g, r, S(9), GdiFarbe(farbe::Karte));
         else if (hover) RundFuellen(g, r, S(9), GdiFarbe(farbe::Karte, 150));
         uint32_t tf = aktiv ? farbe::Akzent : (hover ? farbe::Text : farbe::TextGedimmt);
-        Text(g, name, m_schrift.fett.get(), tf, RectF(r.X + S(16), r.Y, tb - S(32) - (offen ? zb + S(8) : 0), r.Height));
+        Text(g, name, m_schrift.fett.get(), tf, RectF(r.X + S(13), r.Y, tb - S(26) - (offen ? zb + S(8) : 0), r.Height));
         if (offen) {
             uint32_t zf = farbe::Warnung;
             for (const auto& e : m_ereignisse)

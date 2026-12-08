@@ -36,6 +36,7 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
 - **Starts:** jeder neue Prozess mit Auslöser (geplante Aufgabe, Dienst, Autostart, Explorer, Elternprogramm), Startkette und Befehlszeile (nur im Arbeitsspeicher).
 - **Quarantäne:** verdächtige Dateien (nicht aus Windows/Program Files) nach `data\\quarantaene` verschieben; unter *Einstellungen* wiederherstellen oder löschen.
+- **Hilfe:** Kurzanleitung und *Fährte prüfen* – sucht nur auf Klick nach einem neuen GitHub-Release; eingesetzt wird nur bei passender SHA-256 und höherer Version. Das Release braucht den Anhang `DuncansWatchdog.exe`.
 - **Mikrofon/Kamera:** greift ein nicht vertrautes Programm zu, gibt es einen Fund mit Benachrichtigung.
 - **Bericht exportieren:** Funde und Startprotokoll (ohne Befehlszeilen) als Textdatei in `data\\export`.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
@@ -67,7 +68,7 @@ Voraussetzung: Visual Studio 2022 oder 2026 mit „Desktopentwicklung mit C++“
 Ergebnis: `bin\Release\DuncansWatchdog.exe` (statisch gelinkt, keine Laufzeit-DLLs nötig).
 Alternativ den Ordner direkt in Visual Studio öffnen (*Datei → Öffnen → Ordner*) – das CMake-Projekt wird automatisch erkannt.
 
-Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`, `bcrypt`.
+Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`, `bcrypt`, `winhttp` (nur Update-Knopf), `version`.
 
 ## Projektstruktur
 

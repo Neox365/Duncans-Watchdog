@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DuncansWatchdog VERSION 0.2.8 LANGUAGES CXX RC)
+project(DuncansWatchdog VERSION 0.2.9 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "Duncan's Watchdog wird mit MSVC (Visual Studio) gebaut.")
@@ -50,6 +50,9 @@ add_executable(DuncansWatchdog WIN32
     src/Herkunft.cpp
     src/Quarantaene.h
     src/Quarantaene.cpp
+    src/Updater.h
+    src/Updater.cpp
+    src/MainWindowHilfe.cpp
     src/Hash.h
     src/Hash.cpp
     src/Verstecke.h
@@ -75,7 +78,7 @@ target_compile_options(DuncansWatchdog PRIVATE /W4 /utf-8 /permissive- /Zc:__cpl
 
 # Nur Standard-Windows-Bibliotheken.
 target_link_libraries(DuncansWatchdog PRIVATE
-    advapi32 iphlpapi wintrust crypt32 gdiplus shell32 ole32 user32 gdi32 dwmapi ws2_32 shlwapi taskschd oleaut32 bcrypt
+    advapi32 iphlpapi wintrust crypt32 gdiplus shell32 ole32 user32 gdi32 dwmapi ws2_32 shlwapi taskschd oleaut32 bcrypt winhttp version
 )
 target_include_directories(DuncansWatchdog PRIVATE "${CMAKE_BINARY_DIR}/generiert")
 

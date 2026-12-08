@@ -7,7 +7,7 @@
 #include <cstdint>
 
 #ifndef WATCHDOG_VERSION
-#define WATCHDOG_VERSION L"0.2.8"
+#define WATCHDOG_VERSION L"0.2.9"
 #endif
 
 namespace wd {
@@ -34,6 +34,7 @@ inline constexpr UINT WM_APP_ENGINE_EVENTS = WM_APP + 1; // Engine hat neue Erei
 inline constexpr UINT WM_APP_NETZWERK      = WM_APP + 2; // Netzwerk-Liste aktualisiert
 inline constexpr UINT WM_APP_TRAY          = WM_APP + 3; // Tray-Icon-Callback
 inline constexpr UINT WM_APP_ZEIGEN        = WM_APP + 4; // Zweite Instanz: Fenster zeigen
+inline constexpr UINT WM_APP_UPDATE        = WM_APP + 6; // Update-Thread ist fertig
 
 inline constexpr wchar_t kFensterKlasse[] = L"DuncansWatchdogFenster";
 inline constexpr wchar_t kAutostartName[] = L"DuncansWatchdog";
