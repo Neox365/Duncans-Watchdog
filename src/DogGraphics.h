@@ -54,4 +54,7 @@ void HundZeichnen(Gdiplus::Graphics& g, const Gdiplus::RectF& bereich, HundZusta
 // Erzeugt ein Icon (Tray / Fenster) mit dunklem Abzeichen-Hintergrund. Aufrufer gibt es mit DestroyIcon frei.
 HICON HundIconErzeugen(HundZustand z, int groesse, bool bellend = false);
 
+// Kleiner Statuspunkt für das Taskleisten-Overlay. Aufrufer gibt ihn mit DestroyIcon frei.
+HICON PunktIconErzeugen(uint32_t farbe, int groesse, bool gross);
+
 } // namespace wd

@@ -19,6 +19,8 @@
 #include "DogGraphics.h"
 #include "WatchdogEngine.h"
 
+struct ITaskbarList3;
+
 namespace wd {
 
 class WhitelistManager;
@@ -115,6 +117,10 @@ private:
     void HintergrundMerken(HDC quelle);
     void IconZeigen(bool bellend); // Tray- und Fenster-Icon setzen
     void IconTimerStellen();       // läuft nur bei ungesehenem Alarm
+    void OverlaySetzen();          // Statuspunkt auf dem Taskleisten-Symbol
+    ITaskbarList3* m_taskleiste = nullptr;
+    UINT m_knopfErstellt = 0;      // Nachricht "TaskbarButtonCreated"
+    HICON m_punktWarnung = nullptr, m_punktAlarm = nullptr, m_punktBellen = nullptr;
     HICON m_bellIcon = nullptr, m_bellIconGross = nullptr;
     bool m_bellt = false;
     void DpiAnwenden(UINT dpi);

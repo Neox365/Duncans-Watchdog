@@ -389,4 +389,22 @@ void HundAbzeichenZeichnen(Graphics& g, int groesse, HundZustand z, bool bellend
         }
 }
 
+HICON PunktIconErzeugen(uint32_t farbe, int groesse, bool gross) {
+    Bitmap bild(groesse, groesse, PixelFormat32bppARGB);
+    {
+        Graphics g(&bild);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+        const float s = static_cast<float>(groesse);
+        const float d = gross ? s : s * 0.82f; // beim Bellen "springt" der Punkt auf volle Größe
+        const float x = (s - d) / 2;
+        SolidBrush ring(GdiFarbe(gross ? 0xFFFFFF : farbe::Hintergrund)), punkt(GdiFarbe(farbe));
+        g.FillEllipse(&ring, x, x, d, d);
+        g.FillEllipse(&punkt, x + d * 0.12f, x + d * 0.12f, d * 0.76f, d * 0.76f);
+    }
+    HICON icon = nullptr;
+    bild.GetHICON(&icon);
+    return icon;
+}
+
 } // namespace wd

@@ -18,10 +18,12 @@ MainWindow::~MainWindow() {
     if (m_nid.hWnd) Shell_NotifyIconW(NIM_DELETE, &m_nid);
     IconsFreigeben();
     if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
+    if (m_taskleiste) m_taskleiste->Release();
 }
 
 bool MainWindow::Erstellen(bool imTrayStarten) {
     m_taskbarErstellt = RegisterWindowMessageW(L"TaskbarCreated");
+    m_knopfErstellt = RegisterWindowMessageW(L"TaskbarButtonCreated");
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -111,6 +113,9 @@ void MainWindow::IconsErzeugen() {
     m_ballonIcon = HundIconErzeugen(HundZustand::Alarm, std::max(gross * 2, 64));
     m_bellIcon = HundIconErzeugen(HundZustand::Alarm, std::max(klein, 16), true);
     m_bellIconGross = HundIconErzeugen(HundZustand::Alarm, std::max(gross, 32), true);
+    m_punktWarnung = PunktIconErzeugen(farbe::Warnung, std::max(klein, 16), false);
+    m_punktAlarm = PunktIconErzeugen(0xE5173F, std::max(klein, 16), false);
+    m_punktBellen = PunktIconErzeugen(0xE5173F, std::max(klein, 16), true);
 }
 
 void MainWindow::IconsFreigeben() {
@@ -123,6 +128,10 @@ void MainWindow::IconsFreigeben() {
     if (m_bellIcon) DestroyIcon(m_bellIcon);
     if (m_bellIconGross) DestroyIcon(m_bellIconGross);
     m_ballonIcon = m_bellIcon = m_bellIconGross = nullptr;
+    for (HICON* punkt : {&m_punktWarnung, &m_punktAlarm, &m_punktBellen}) {
+        if (*punkt) DestroyIcon(*punkt);
+        *punkt = nullptr;
+    }
 }
 
 // ===========================================================================
@@ -143,6 +152,18 @@ LRESULT CALLBACK MainWindow::FensterProzedur(HWND hwnd, UINT msg, WPARAM wp, LPA
 LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == m_taskbarErstellt && m_taskbarErstellt) { // Explorer wurde neu gestartet
         TrayHinzufuegen();
+        return 0;
+    }
+
+    // Taskleisten-Knopf (neu) vorhanden: Icons und Overlay erneut anwenden
+    if (msg == m_knopfErstellt && m_knopfErstellt) {
+        if (!m_taskleiste &&
+            SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_taskleiste))) &&
+            FAILED(m_taskleiste->HrInit())) {
+            m_taskleiste->Release();
+            m_taskleiste = nullptr;
+        }
+        IconZeigen(m_bellt);
         return 0;
     }
 
@@ -740,10 +761,25 @@ void MainWindow::IconZeigen(bool bellend) {
     const int i = static_cast<int>(m_zustand);
     SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(m_bellt ? m_bellIcon : m_trayIcons[i]));
     SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_bellt ? m_bellIconGross : m_grosseIcons[i]));
+    OverlaySetzen();
     if (!m_nid.hWnd) return;
     m_nid.uFlags = NIF_ICON | NIF_SHOWTIP;
     m_nid.hIcon = m_bellt ? m_bellIcon : m_trayIcons[i];
     Shell_NotifyIconW(NIM_MODIFY, &m_nid);
+}
+
+void MainWindow::OverlaySetzen() {
+    if (!m_taskleiste) return; // erst nach "TaskbarButtonCreated" möglich
+    HICON punkt = nullptr;
+    const wchar_t* text = L"";
+    if (m_zustand == HundZustand::Alarm) {
+        punkt = m_bellt ? m_punktBellen : m_punktAlarm;
+        text = L"Alarm";
+    } else if (m_zustand == HundZustand::Aufmerksam) {
+        punkt = m_punktWarnung;
+        text = L"Warnung";
+    }
+    m_taskleiste->SetOverlayIcon(m_hwnd, punkt, text);
 }
 
 void MainWindow::IconTimerStellen() {

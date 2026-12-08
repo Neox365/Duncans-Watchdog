@@ -9,6 +9,7 @@
 #include "WhitelistManager.h"
 
 #include <objbase.h>
+#include <shobjidl.h>
 
 int WINAPI wWinMain(HINSTANCE instanz, HINSTANCE, PWSTR befehlszeile, int) {
     const bool imTray = befehlszeile && wcsstr(befehlszeile, L"--tray") != nullptr;
@@ -40,6 +41,13 @@ int WINAPI wWinMain(HINSTANCE instanz, HINSTANCE, PWSTR befehlszeile, int) {
     Gdiplus::GdiplusStartupInput gdiEingabe;
     ULONG_PTR gdiToken = 0;
     Gdiplus::GdiplusStartup(&gdiToken, &gdiEingabe, nullptr);
+
+    // Eigene App-ID vor der Fenstererstellung: sonst zeigt die Taskleiste das feste Icon der Startmenü-Verknüpfung.
+    // Der Anzeigename sorgt dafür, dass Benachrichtigungen nicht die technische ID zeigen.
+    const wchar_t anzeige[] = L"Duncan's Watchdog";
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\AppUserModelId\\Duncan.Watchdog", L"DisplayName", REG_SZ, anzeige,
+                    sizeof(anzeige));
+    SetCurrentProcessExplicitAppUserModelID(L"Duncan.Watchdog");
 
     int rueckgabe = 0;
     {
