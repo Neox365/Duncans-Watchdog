@@ -5,8 +5,8 @@
 1 ICON "hund.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,9,0
- PRODUCTVERSION 0,1,9,0
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Duncan"
             VALUE "FileDescription", "Duncan's Watchdog - System-Wachhund"
-            VALUE "FileVersion", "0.1.9"
+            VALUE "FileVersion", "0.2.0"
             VALUE "InternalName", "DuncansWatchdog"
             VALUE "OriginalFilename", "DuncansWatchdog.exe"
             VALUE "ProductName", "Duncan's Watchdog"
-            VALUE "ProductVersion", "0.1.9"
+            VALUE "ProductVersion", "0.2.0"
         END
     END
     BLOCK "VarFileInfo"

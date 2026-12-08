@@ -37,7 +37,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -69,6 +69,7 @@ private:
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
     void DetailsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void DetailsOeffnen(uint64_t ereignisId);
+    void StartsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LauscherZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
 
@@ -124,7 +125,8 @@ private:
     UINT m_dpi = 96;
     Schriften m_schrift;
     int m_tab = 0;
-    float m_scroll[4] = {};
+    float m_scroll[5] = {};
+    int m_startFilter = 0; // 0 alle, 1 Konsolen & Skripte, 2 unsigniert
     float m_inhaltHoehe = 0;
     Gdiplus::RectF m_listenRect;
     Gdiplus::RectF m_daumen;     // Scrollleisten-Daumen

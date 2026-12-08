@@ -835,6 +835,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
     if (SensorLaeuft(Sensor::Prozess))
         for (const auto& p : m_whitelist.Programme()) VeraenderungMelden(p, 0, Kategorie::Prozess);
     bool basisGueltig = false;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     while (!st.stop_requested()) {
         if (WaitForSingleObject(m_stopEvent, 500) == WAIT_OBJECT_0) break;
@@ -848,6 +849,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
             jetzt.emplace(pe.th32ProcessID, std::make_pair(std::wstring(pe.szExeFile), pe.th32ParentProcessID));
         CloseHandle(snap);
+        for (const auto& [pid, info] : jetzt) m_herkunft.Merken(pid, info.first, info.second);
 
         {
             std::unique_lock lock(m_pidMutex);
@@ -869,6 +871,12 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         vorher = std::move(jetzt);
         basisGueltig = true;
     }
+    CoUninitialize();
+}
+
+std::vector<StartEintrag> WatchdogEngine::StartProtokoll() const {
+    std::lock_guard lock(m_startMutex);
+    return {m_starts.begin(), m_starts.end()};
 }
 
 bool WatchdogEngine::VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k) {
@@ -890,9 +898,29 @@ bool WatchdogEngine::VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kat
 void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid) {
     if (pid == 0 || pid == 4 || pid == m_eigenePid) return;
     std::wstring pfad = ProzessPfad(pid);
-    if (pfad.empty()) return; // bereits beendet oder geschützt
     std::wstring klein = Klein(pfad);
-    if (klein == m_eigenerPfadKlein || IstSystemPfad(klein)) return;
+    if (klein == m_eigenerPfadKlein) return;
+
+    // Ins Startprotokoll kommt alles – auch Systemprogramme und schon wieder Beendetes
+    const std::wstring nameKlein = Klein(exeName);
+    if (nameKlein == L"conhost.exe") return; // reines Konsolenfenster, kein eigener Start
+    const Herkunft herkunft = m_herkunft.Ermitteln(pid, exeName, elternPid, pfad);
+    {
+        StartEintrag s;
+        GetLocalTime(&s.zeit);
+        s.pid = pid;
+        s.name = exeName;
+        s.pfad = pfad;
+        s.herkunft = herkunft;
+        s.signatur = SignaturPruefen(pfad);
+        for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"wscript.exe",
+                                 L"cscript.exe", L"mshta.exe", L"node.exe", L"windowsterminal.exe"})
+            if (nameKlein == k) s.konsole = true;
+        std::lock_guard lock(m_startMutex);
+        m_starts.push_front(std::move(s));
+        if (m_starts.size() > 500) m_starts.pop_back();
+    }
+    if (pfad.empty() || IstSystemPfad(klein)) return;
     if (m_whitelist.IstVertraut(pfad)) return;
     if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return;
 
@@ -911,13 +939,16 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
     e.pfad = pfad;
     e.pid = pid;
     e.eltern = ProzessPfad(elternPid);
+    e.ursache = herkunft.ursache;
+    e.kette = herkunft.kette;
     e.signatur = sig;
     if (kritisch && !signiert) {
         e.schwere = Schwere::Alarm;
         e.titel = L"Unsigniertes Programm aus kritischem Ordner gestartet: " + exeName;
         e.detail = L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
     } else if (kritisch) {
-        e.schwere = Schwere::Warnung;
+        const bool nurAppData = !Enthaelt(klein, L"\\temp\\") && !Enthaelt(klein, L"\\downloads\\");
+        e.schwere = nurAppData ? Schwere::Info : Schwere::Warnung;
         e.titel = L"Programm aus kritischem Ordner gestartet: " + exeName;
         e.detail = L"Signiert von " + (sig.herausgeber.empty() ? std::wstring(L"unbekannt") : sig.herausgeber) +
                    L", startet aber aus Temp, Downloads oder AppData\\Roaming.";

@@ -11,8 +11,11 @@
 
 #include <windows.h>
 
+#include "Herkunft.h"
+
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -49,6 +52,8 @@ struct Ereignis {
     SignaturInfo signatur;
     bool vertraut = false; // vom Nutzer nachträglich als vertrauenswürdig markiert
     std::wstring eltern;   // Programm, das den Prozess gestartet hat
+    std::wstring ursache;  // Warum lief es? (Klartext)
+    std::wstring kette;    // Startkette
     int autostartOrt = -1;      // 0 HKCU, 1 HKLM, 2 HKLM 32-Bit, 3 Benutzer-Ordner, 4 gemeinsamer Ordner
     std::wstring autostartName; // Name des Registry-Werts bzw. der Datei
 };
@@ -91,6 +96,16 @@ struct Lauscher {
     bool vertraut = false;
 };
 
+// Eine Zeile im Startprotokoll (nur im Arbeitsspeicher)
+struct StartEintrag {
+    SYSTEMTIME zeit{};
+    DWORD pid = 0;
+    std::wstring name, pfad;
+    Herkunft herkunft;
+    SignaturInfo signatur;
+    bool konsole = false; // Konsole oder Skript – kann als Fenster aufblitzen
+};
+
 class WatchdogEngine {
 public:
     explicit WatchdogEngine(WhitelistManager& whitelist);
@@ -110,6 +125,8 @@ public:
 
     // Holt alle seit dem letzten Aufruf gesammelten Ereignisse (UI-Thread).
     std::vector<Ereignis> NeueEreignisseHolen();
+
+    std::vector<StartEintrag> StartProtokoll() const; // neueste zuerst
 
     // Aktuelle Liste der Programme mit Internetverbindungen.
     std::vector<NetzProzess> NetzwerkSchnappschuss() const;
@@ -144,6 +161,9 @@ private:
     void NetzwerkSchleife(std::stop_token st);
 
     void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
+    HerkunftErmittler m_herkunft; // nur im Prozess-Thread
+    mutable std::mutex m_startMutex;
+    std::deque<StartEintrag> m_starts;
     bool VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k);
     void NetzwerkScannen(bool melden);
 

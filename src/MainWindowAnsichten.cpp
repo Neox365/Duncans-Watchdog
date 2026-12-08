@@ -158,7 +158,7 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
          RectF(rechts - S(80), karte.Y + S(46), S(80), S(22)), false, StringAlignmentFar);
 
     // Aktions-Knöpfe (rechts oben)
-    float knopfLinks = rechts;
+    float knopfLinks = Knopf(g, rechts, zeile1 - S(3), L"Gesehen", Sekundaer, Aktion::Gesehen, e.id) - S(8);
     if (e.pid && e.kategorie != Kategorie::Autostart && m_engine.ProzessLaeuft(e.pid))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
     if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
@@ -201,7 +201,9 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         Text(g, e.pfad, m_schrift.klein.get(), Mischen(farbe::Text, farbe::TextGedimmt, 0.45f), RectF(x0, y, tb, S(18)), true);
         y += S(22);
     }
-    if (!e.detail.empty())
+    if (!e.ursache.empty())
+        Text(g, L"Warum: " + e.ursache, m_schrift.klein.get(), farbe::Akzent, RectF(x0, y, tb, S(18)));
+    else if (!e.detail.empty())
         Text(g, e.detail, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, tb, S(18)));
 }
 
@@ -329,6 +331,65 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         }
         if (gezeigt < ziele.size())
             Abzeichen(g, cx, cy, L"+" + std::to_wstring(ziele.size() - gezeigt) + L" weitere", farbe::Akzent);
+    }
+    g.ResetClip();
+    m_listeGeclippt = false;
+}
+
+void MainWindow::StartsZeichnen(Graphics& g, float breite, float hoehe) {
+    const float rand = S(24), kopf = S(68);
+    Text(g, L"Was wurde gestartet – und warum?", m_schrift.ueberschrift.get(), farbe::Text, RectF(rand, kopf + S(18), S(400), S(26)));
+    Text(g, L"Alle Starts seit dem Wachhund läuft (max. 500, nicht gespeichert). Sehr kurze unter ½ Sekunde können fehlen.",
+         m_schrift.klein.get(), farbe::TextGedimmt, RectF(rand, kopf + S(46), breite - 2 * rand, S(20)));
+
+    float fx = breite - rand;
+    const wchar_t* const namen[] = {L"Alle", L"Konsolen & Skripte", L"Unsigniert"};
+    for (int i = 2; i >= 0; --i)
+        fx = Knopf(g, fx, kopf + S(18), namen[i], m_startFilter == i ? Primaer : Sekundaer, Aktion::StartFilter,
+                   static_cast<uint64_t>(i)) - S(6);
+
+    std::vector<StartEintrag> liste = m_engine.StartProtokoll();
+    std::erase_if(liste, [&](const StartEintrag& s) {
+        if (m_startFilter == 1) return !s.konsole;
+        if (m_startFilter == 2) return s.signatur.status != SignaturStatus::Unsigniert && s.signatur.status != SignaturStatus::Ungueltig;
+        return false;
+    });
+
+    m_listenRect = RectF(rand, kopf + S(80), breite - 2 * rand, std::max(S(40), hoehe - kopf - S(80) - S(18)));
+    const float kh = S(80), abstand = S(8);
+    m_inhaltHoehe = static_cast<float>(liste.size()) * (kh + abstand);
+    m_scroll[4] = std::clamp(m_scroll[4], 0.0f, std::max(0.0f, m_inhaltHoehe - m_listenRect.Height));
+    if (liste.empty()) {
+        Text(g, L"Noch nichts gestartet.", m_schrift.fett.get(), farbe::TextGedimmt,
+             RectF(m_listenRect.X, m_listenRect.Y + S(24), m_listenRect.Width, S(22)), false, StringAlignmentCenter);
+        return;
+    }
+    g.SetClip(m_listenRect);
+    m_listeGeclippt = true;
+    for (size_t i = static_cast<size_t>(m_scroll[4] / (kh + abstand)); i < liste.size(); ++i) {
+        float y = m_listenRect.Y + static_cast<float>(i) * (kh + abstand) - m_scroll[4];
+        if (y > m_listenRect.GetBottom()) break;
+        const StartEintrag& s = liste[i];
+        RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
+        RundFuellen(g, karte, S(10), GdiFarbe(Hover(karte) ? farbe::KarteHover : farbe::Karte));
+        RundFuellen(g, RectF(karte.X, karte.Y + S(12), S(4), karte.Height - S(24)), S(2), GdiFarbe(SignaturFarbe(s.signatur)));
+        const float x0 = karte.X + S(20), rechts = karte.GetRight() - S(14);
+
+        BereichMerken(karte, Aktion::StartDetails, 0, 0,
+                      s.name + L"\n\nWarum: " + s.herkunft.ursache + L"\n\nStartkette: " + s.herkunft.kette + L"\n\nDatei: " +
+                          (s.pfad.empty() ? std::wstring(L"–") : s.pfad) + L"\n\nBefehlszeile: " +
+                          (s.herkunft.befehl.empty() ? std::wstring(L"–") : s.herkunft.befehl.substr(0, 900)));
+        float kl = rechts;
+        if (!s.pfad.empty()) kl = Knopf(g, rechts, karte.Y + S(8), L"Ordner öffnen", Sekundaer, Aktion::OrdnerOeffnen, 0, 0, s.pfad) - S(10);
+
+        const std::wstring zeit = ZeitText(s.zeit, false);
+        Text(g, zeit, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, karte.Y + S(9), S(70), S(22)));
+        const float nb = std::min(TextBreite(g, s.name, m_schrift.fett.get()) + S(2), S(280));
+        Text(g, s.name, m_schrift.fett.get(), farbe::Text, RectF(x0 + S(72), karte.Y + S(9), nb, S(22)));
+        float x = x0 + S(84) + nb;
+        if (x + S(300) < kl) Abzeichen(g, x, karte.Y + S(9), SignaturAbzeichen(s.signatur), SignaturFarbe(s.signatur));
+        Text(g, L"Warum: " + s.herkunft.ursache, m_schrift.klein.get(), farbe::Akzent, RectF(x0, karte.Y + S(35), kl - x0, S(18)));
+        Text(g, s.herkunft.kette, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, karte.Y + S(55), rechts - x0, S(18)));
     }
     g.ResetClip();
     m_listeGeclippt = false;

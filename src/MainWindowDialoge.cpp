@@ -90,6 +90,8 @@ void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
         {L"Größe", d.groesse},
         {L"Erstellt", d.erstellt},
         {L"Geändert", d.geaendert},
+        {L"Warum", d.e.ursache},
+        {L"Startkette", d.e.kette},
         {L"Gestartet von", d.e.eltern},
         {L"SHA-256", d.sha},
         {L"Gefunden", ZeitText(d.e.zeit, true)},

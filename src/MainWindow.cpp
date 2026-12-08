@@ -273,7 +273,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == VK_HOME) Scrollen(-1e9f);
         else if (wp == VK_END) Scrollen(1e9f);
         else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
-            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 3 : 1)) % 4;
+            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 4 : 1)) % 5;
             if (m_tab == 2) AutostartListeLaden();
             InvalidateRect(m_hwnd, nullptr, FALSE);
         }
@@ -344,7 +344,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_APP_TAB) {
-        Zeigen(static_cast<int>(wp) % 4);
+        Zeigen(static_cast<int>(wp) % 5);
         return 0;
     }
     if (msg == WM_APP_TRAY) {
@@ -425,6 +425,20 @@ void MainWindow::Klicken(const Klickbereich& b) {
         ShellExecuteW(nullptr, L"open", InstallationsPfad().c_str(), L"--nach-installation", nullptr, SW_SHOWNORMAL);
         Beenden();
         return;
+    }
+    case Aktion::Gesehen:
+        std::erase_if(m_ereignisse, [&](const Ereignis& e) { return e.id == b.id; });
+        ZustandAktualisieren();
+        VerlaufSpeichern();
+        break;
+    case Aktion::StartFilter:
+        m_startFilter = static_cast<int>(b.id);
+        m_scroll[4] = 0;
+        break;
+    case Aktion::StartDetails: {
+        std::wstring text = b.text + L"\n\n(Mit Strg+C kopierst du diesen Text.)";
+        MessageBoxW(m_hwnd, text.c_str(), L"Start im Detail", MB_ICONINFORMATION);
+        break;
     }
     case Aktion::NetzAnsicht:
         m_zeigeLauscher = b.id == 1;
@@ -654,6 +668,8 @@ void MainWindow::VerlaufLaden() {
         e.autostartOrt = zahl(L"autostartOrt", 0, 4, -1);
         e.autostartName = text(L"autostartName");
         e.eltern = text(L"eltern");
+        e.ursache = text(L"ursache");
+        e.kette = text(L"kette");
         e.vertraut = !e.pfad.empty() && m_whitelist.IstVertraut(e.pfad);
         m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
     }
@@ -671,6 +687,8 @@ void MainWindow::VerlaufSpeichern() const {
         o.Setzen(L"detail", json::Wert::Text(e.detail));
         o.Setzen(L"pfad", json::Wert::Text(e.pfad));
         o.Setzen(L"eltern", json::Wert::Text(e.eltern));
+        o.Setzen(L"ursache", json::Wert::Text(e.ursache));
+        o.Setzen(L"kette", json::Wert::Text(e.kette));
         o.Setzen(L"signatur", json::Wert::Zahl(static_cast<int>(e.signatur.status)));
         o.Setzen(L"herausgeber", json::Wert::Text(e.signatur.herausgeber));
         o.Setzen(L"autostartOrt", json::Wert::Zahl(e.autostartOrt));

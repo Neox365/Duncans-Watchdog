@@ -132,6 +132,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         case 0: AlarmLogZeichnen(g, fw, fh); break;
         case 1: NetzwerkZeichnen(g, fw, fh); break;
         case 2: AutostartZeichnen(g, fw, fh); break;
+        case 4: StartsZeichnen(g, fw, fh); break;
         default: EinstellungenZeichnen(g, fw, fh); break;
         }
         ScrollleisteZeichnen(g);
@@ -162,7 +163,8 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
 
     // Tabs oben rechts
     float x = breite - S(20);
-    for (int i = 3; i >= 0; --i) {
+    for (int platz = 4; platz >= 0; --platz) {
+        const int i = kTabFolge[platz];
         std::wstring name = kTabNamen[i];
         float tb = TextBreite(g, name, m_schrift.fett.get()) + S(32);
 
