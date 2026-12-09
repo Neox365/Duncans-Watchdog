@@ -21,6 +21,8 @@ struct Einstellungen {
     bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
     bool einrichtungErledigt = false; // Lernmodus beim ersten Start gezeigt
     bool updateHinweis = false;       // beim Start nach Updates suchen (aus, bis der Nutzer es will)
+    bool spielmodus = true;           // bei Vollbild nur Alarme melden
+    bool knochen = false;             // Köderdateien in „Dokumente“ bewachen
     std::wstring hundeName;           // leer = "Wachhund"
     int rasse = 0, fell = 0;
 };

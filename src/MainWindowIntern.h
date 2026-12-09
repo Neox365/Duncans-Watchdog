@@ -9,6 +9,7 @@
 #include "Json.h"
 #include "Log.h"
 #include "WhitelistManager.h"
+#include "Wachposten.h"
 
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -26,6 +27,7 @@ inline constexpr UINT_PTR kTimerSekunde = 1;
 inline constexpr UINT_PTR kTimerHund = 2;
 inline constexpr UINT_PTR kTimerIcon = 3;
 inline constexpr UINT_PTR kTimerBiss = 4;
+inline constexpr UINT_PTR kTimerGassi = 5;
 inline constexpr UINT kMenueOeffnen = 1001;
 inline constexpr UINT kMenuePause   = 1002;
 inline constexpr UINT kMenueBeenden = 1003;

@@ -24,6 +24,15 @@ Windows-Systempfade, Store-Apps (`Program Files\WindowsApps`) und alles auf der 
 
 Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`, keine Online-Sperrlistenprüfung).
 
+## Worauf er außerdem achtet
+
+- **Fernzugriff:** AnyDesk, TeamViewer, Windows-Remotehilfe, RustDesk, Parsec, VNC u. a. sowie Remotedesktop-Sitzungen. Erkannt wird am Dateinamen, umbenannte Programme rutschen durch.
+- **Windows-Schutz:** abgeschalteter Defender-Echtzeitschutz oder Firewall. Neue Defender-Ausnahmen nur, wenn Windows sie ohne Administratorrechte lesen lässt (meist nicht).
+- **Konten und Zertifikate:** neue Benutzer, neue Administratoren, neue Stammzertifikate.
+- **Bewachter Knochen** (standardmäßig aus): vier Köderdateien in `Dokumente\_Wachhund-Knochen`. Ein Warnzeichen gegen Verschlüsselungstrojaner, kein Schutz davor.
+- **Spielmodus:** bei Vollbild nur Alarme, der Rest folgt danach.
+- **Gassi-Runde:** alles auf Knopfdruck prüfen, mit Schulnote.
+
 ## Stimmungen des Wachhunds
 
 | Zustand | Farbe | Bedeutung |

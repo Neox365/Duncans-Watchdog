@@ -121,6 +121,7 @@ public:
     void SetzePausiert(bool pausiert);
     bool IstPausiert() const { return m_pausiert.load(); }
     void SetzeSensor(Sensor s, bool aktiv);
+    void SetzeKnochen(bool aktiv) { m_knochen.store(aktiv); }
     bool SensorAktiv(Sensor s) const { return m_sensorAktiv[static_cast<int>(s)].load(); }
 
     // Holt alle seit dem letzten Aufruf gesammelten Ereignisse (UI-Thread).
@@ -162,6 +163,12 @@ private:
 
     void SiegelMelden(const std::wstring& datei);
     void GeraetePruefen();   // Mikrofon- und Kamerazugriffe unbekannter Programme
+    void FernzugriffPruefen(const std::unordered_map<DWORD, std::pair<std::wstring, DWORD>>& prozesse, bool erstmals);
+    void KnochenBewachen();
+    std::atomic<bool> m_knochen{false};
+    bool m_knochenGemeldet = false;             // nur im Prozess-Thread
+    std::unordered_set<std::wstring> m_fernAktiv; // nur im Prozess-Thread
+    bool m_rdpAktiv = false;
     void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
     HerkunftErmittler m_herkunft; // nur im Prozess-Thread
     mutable std::mutex m_startMutex;

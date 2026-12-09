@@ -5,6 +5,7 @@
 #include "Json.h"
 #include "Log.h"
 #include "Verstecke.h"
+#include "Wachposten.h"
 #include "WhitelistManager.h"
 
 #include <winsock2.h>
@@ -731,6 +732,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             {Versteck::Netzeinstellungen, L"netzeinstellungen", L"Netzwerk-Einstellung"},
             {Versteck::Erweiterungen, L"erweiterungen", L"Browser-Erweiterung"},
             {Versteck::Geraete, L"geraete", L"Gerät"},
+            {Versteck::Konten, L"konten", L"Konto"},
+            {Versteck::Zertifikate, L"zertifikate", L"Stammzertifikat"},
+            {Versteck::Schutz, L"schutz", L"Windows-Schutz"},
         };
         bool speichern = false;
         for (const auto& art : arten) {
@@ -746,6 +750,19 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 const json::Wert* vorher = alt ? alt->Finde(name) : nullptr;
                 if (vorher && vorher->AlsText() == eintrag.wert) continue;
                 ++geaendert;
+                // Abgeschalteter Schutz wird schon beim ersten Lauf gemeldet
+                if (art.art == Versteck::Schutz) {
+                    const bool ausnahme = BeginntMit(name, L"Defender-Ausnahme");
+                    if (eintrag.wert == L"an" || (ausnahme && !alt)) continue;
+                    Ereignis s;
+                    s.kategorie = Kategorie::System;
+                    s.schwere = alt ? Schwere::Alarm : Schwere::Warnung;
+                    s.titel = ausnahme ? L"Neue " + name : L"Schutz abgeschaltet: " + name;
+                    s.detail = ausnahme ? L"Defender prüft diese Stelle nicht mehr."
+                                        : L"In „Windows-Sicherheit“ wieder einschalten. Bei fremdem Virenscanner kann das normal sein.";
+                    Melden(std::move(s));
+                    continue;
+                }
                 if (!alt) continue; // erster Lauf: nur merken
                 if (m_whitelist.IstVertraut(eintrag.ziel) || Klein(eintrag.ziel) == m_eigenerPfadKlein) continue;
 
@@ -773,6 +790,17 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                     e.schwere = Schwere::Warnung;
                     e.titel = L"Neues Gerät: " + name;
                     e.detail = L"Zum ersten Mal an diesem PC gesehen.";
+                }
+                else if (art.art == Versteck::Konten) {
+                    e.kategorie = Kategorie::System;
+                    e.schwere = BeginntMit(name, L"Administrator") ? Schwere::Alarm : Schwere::Warnung;
+                    e.titel = std::wstring(vorher ? L"Konto geändert: " : L"Neu auf diesem PC: ") + name;
+                    e.detail = L"In den Windows-Einstellungen unter „Konten“ prüfen, ob das von dir stammt.";
+                } else if (art.art == Versteck::Zertifikate) {
+                    e.kategorie = Kategorie::System;
+                    e.schwere = Schwere::Warnung;
+                    e.titel = L"Neues Stammzertifikat: " + name;
+                    e.detail = L"Damit lässt sich verschlüsselter Verkehr mitlesen. Virenscanner und Firmen-Programme tun das auch.";
                 }
                 Melden(std::move(e));
             }
@@ -880,7 +908,12 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
             basisGueltig = false; // nach dem Fortsetzen wird eine neue Ausgangsbasis genommen
             continue;
         }
-        if (runde++ % 4 == 0) GeraetePruefen(); // alle 2 Sekunden
+        if (runde % 4 == 0) { // alle 2 Sekunden
+            GeraetePruefen();
+            FernzugriffPruefen(jetzt, runde == 0);
+            KnochenBewachen();
+        }
+        ++runde;
         if (basisGueltig) {
             for (const auto& [pid, name] : jetzt) {
                 if (vorher.count(pid)) continue;
@@ -924,6 +957,60 @@ void WatchdogEngine::GeraetePruefen() {
             Melden(std::move(e));
         }
     }
+}
+
+void WatchdogEngine::FernzugriffPruefen(const std::unordered_map<DWORD, std::pair<std::wstring, DWORD>>& prozesse, bool erstmals) {
+    std::unordered_set<std::wstring> aktiv;
+    for (const auto& [pid, info] : prozesse) {
+        const FernzugriffArt* art = Fernzugriff(info.first);
+        if (!art || !aktiv.insert(art->name).second || m_fernAktiv.count(art->name)) continue;
+        const std::wstring pfad = ProzessPfad(pid);
+        if (!pfad.empty() && m_whitelist.IstVertraut(pfad)) continue;
+        // Dauerläufer (etwa per Autostart) nur einmal je Programmstand melden, nicht nach jedem Neustart
+        if (erstmals && !art->sitzung && !ErstmalsGemeldet(L"fern|" + Klein(pfad), pfad, true)) continue;
+        Ereignis e;
+        e.kategorie = Kategorie::Prozess;
+        // Eine Sitzung oder ein frischer Start ist ernst; was schon beim Wachhund-Start lief, nur ein Hinweis
+        e.schwere = art->sitzung || !erstmals ? Schwere::Alarm : Schwere::Warnung;
+        e.titel = std::wstring(L"Fernzugriff: ") + art->name + (erstmals ? L" läuft" : L" wurde gestartet");
+        e.detail = L"Damit kann jemand deinen PC steuern. Hat dich ein angeblicher Support angerufen: sofort beenden.";
+        e.pfad = pfad;
+        e.pid = pid;
+        e.signatur = SignaturPruefen(pfad);
+        Melden(std::move(e));
+    }
+    m_fernAktiv = std::move(aktiv);
+
+    const bool rdp = GetSystemMetrics(SM_REMOTESESSION) != 0;
+    if (rdp && !m_rdpAktiv) {
+        Ereignis e;
+        e.kategorie = Kategorie::System;
+        e.schwere = Schwere::Alarm;
+        e.titel = L"Fernzugriff: Remotedesktop-Sitzung aktiv";
+        e.detail = L"Diese Windows-Sitzung wird gerade aus der Ferne gesteuert.";
+        Melden(std::move(e));
+    }
+    m_rdpAktiv = rdp;
+}
+
+void WatchdogEngine::KnochenBewachen() {
+    if (!m_knochen.load()) {
+        m_knochenGemeldet = false;
+        return;
+    }
+    const std::wstring was = KnochenPruefen();
+    if (was.empty()) {
+        m_knochenGemeldet = false;
+        return;
+    }
+    if (m_knochenGemeldet) return;
+    m_knochenGemeldet = true;
+    Ereignis e;
+    e.kategorie = Kategorie::System;
+    e.schwere = Schwere::Alarm;
+    e.titel = L"Jemand war am Knochen: " + was;
+    e.detail = L"Nicht du? Netz trennen, mit Defender prüfen. Ordner: Dokumente\\_Wachhund-Knochen";
+    Melden(std::move(e));
 }
 
 std::vector<StartEintrag> WatchdogEngine::StartProtokoll() const {

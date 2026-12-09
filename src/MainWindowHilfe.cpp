@@ -99,6 +99,12 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
     }
     y += S(16);
 
+    ueberschrift(L"Worauf er außerdem achtet");
+    absatz({L"Fernzugriff: AnyDesk, TeamViewer, Remotehilfe & Co. Am Telefon gedrängt? Auflegen und beenden.",
+            L"Schutz: Defender-Echtzeitschutz und Firewall, neue Konten, Admins und Stammzertifikate.",
+            L"Bewachter Knochen (einschalten): Köderdateien gegen Verschlüsselungstrojaner. Er meldet, verhindert aber nicht.",
+            L"Gassi-Runde (Alarm-Log): alles auf einmal prüfen, mit Schulnote."});
+
     ueberschrift(L"Umgang mit Funden");
     absatz({L"Ordner öffnen – nachsehen, wo die Datei liegt. Ein Klick auf die Karte zeigt Details und „Warum“.",
             L"Vertrauen (Whitelist) – du kennst das Programm. Ändert sich die Datei, meldet er sich wieder.",

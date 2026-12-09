@@ -8,6 +8,11 @@ namespace wd {
 std::wstring Einschaetzung(const Ereignis& e) {
     const std::wstring p = Klein(e.pfad), t = Klein(e.titel);
     if (e.vertraut) return L"Du hast diesem Programm vertraut.";
+    if (BeginntMit(t, L"fernzugriff")) return L"Ernst nehmen, wenn du nicht gerade selbst jemandem Zugriff gibst, dem du vertraust.";
+    if (Enthaelt(t, L"knochen")) return L"Ernst nehmen, wenn du die Datei nicht selbst angefasst hast.";
+    if (BeginntMit(t, L"schutz abgeschaltet") || Enthaelt(t, L"defender-ausnahme")) return L"Ernst nehmen, wenn du das nicht selbst eingestellt hast.";
+    if (Enthaelt(t, L"stammzertifikat")) return L"Kurz prüfen: Hast du gerade einen Virenscanner, ein VPN oder Firmen-Software installiert?";
+    if (Enthaelt(t, L"auf diesem pc") || Enthaelt(t, L"konto geändert")) return L"Ernst nehmen, wenn du kein Konto angelegt oder geändert hast.";
     if (Enthaelt(t, L"verändert") && Enthaelt(t, L"vertrautes"))
         return L"Ernst nehmen: Nur in Ordnung, wenn du das Programm gerade selbst aktualisiert hast.";
     if (Enthaelt(t, L"entfernt:")) return L"Harmlos: Hier wurde etwas weggenommen, nicht hinzugefügt.";

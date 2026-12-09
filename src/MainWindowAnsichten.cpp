@@ -58,7 +58,8 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
                      Primaer, Aktion::PauseUmschalten);
     float l2 = Knopf(g, knopfRechts, karte.Y + S(84), L"Log leeren", Sekundaer, Aktion::Leeren);
     float l3 = Knopf(g, knopfRechts, karte.Y + S(120), L"Bericht exportieren", Sekundaer, Aktion::Exportieren);
-    float textRechts = std::min({l1, l2, l3}) - S(20);
+    float l4 = Knopf(g, l3 - S(8), karte.Y + S(120), L"Gassi-Runde", Sekundaer, Aktion::GassiStarten);
+    float textRechts = std::min({l1, l2, l4}) - S(20);
 
     float tx = karte.X + S(172);
     float tb = std::max(S(100), textRechts - tx);
@@ -567,8 +568,11 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
          e.benachrichtigungen, Aktion::OptionUmschalten, 1},
         {L"Beim Start nach Updates suchen", L"Fragt einmal bei GitHub nach. Sonst geht nichts ins Netz.", e.updateHinweis,
          Aktion::OptionUmschalten, 2},
+        {L"Spielmodus", L"Bei Vollbild stören nur echte Alarme. Den Rest meldet er danach.", e.spielmodus, Aktion::OptionUmschalten, 3},
+        {L"Bewachter Knochen", L"Legt vier Köderdateien in „Dokumente“ und bellt, wenn sich jemand daran vergreift.", e.knochen,
+         Aktion::OptionUmschalten, 4},
     };
-    zeilenKarte(optionen, 3);
+    zeilenKarte(optionen, 5);
 
     // --- Dein Hund ------------------------------------------------------------------
     y += S(28);

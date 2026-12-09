@@ -138,6 +138,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         }
         ScrollleisteZeichnen(g);
         if (m_details) DetailsZeichnen(g, fw, fh);
+        if (m_gassi) GassiZeichnen(g, fw, fh);
         if (!m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
     }
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);

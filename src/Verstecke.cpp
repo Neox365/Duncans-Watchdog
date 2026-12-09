@@ -2,6 +2,7 @@
 #include "Verstecke.h"
 #include "Common.h"
 #include "Json.h"
+#include "Wachposten.h"
 
 #include <taskschd.h>
 #include <oleauto.h>
@@ -299,6 +300,9 @@ std::optional<VersteckStand> VersteckLesen(Versteck v) {
     case Versteck::Netzeinstellungen: return NetzLesen();
     case Versteck::Erweiterungen: return ErweiterungenLesen();
     case Versteck::Geraete: return GeraeteLesen();
+    case Versteck::Konten: return KontenLesen();
+    case Versteck::Zertifikate: return ZertifikateLesen();
+    case Versteck::Schutz: return SchutzLesen();
     default: {
         VersteckStand r;
         RunOnceLesen(r, HKEY_CURRENT_USER, 0, L"HKCU: ");

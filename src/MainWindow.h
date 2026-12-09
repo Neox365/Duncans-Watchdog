@@ -10,6 +10,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 
+#include <atomic>
 #include <deque>
 #include <optional>
 #include <memory>
@@ -42,7 +43,7 @@ private:
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
         DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
-        SensorUmschalten, OptionUmschalten,
+        SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
 
@@ -86,6 +87,21 @@ private:
     void StartsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LauscherZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+
+    // Gassi-Runde: alles auf einmal prüfen; die Prüfung läuft in einem eigenen Thread
+    struct Pruefpunkt { int stufe = 0; std::wstring text; }; // 0 gut, 1 kurz ansehen, 2 ernst
+    void GassiStarten();
+    void GassiSchritt();
+    void GassiZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    bool m_gassi = false;
+    ULONGLONG m_gassiStart = 0;                 // 0 = fertig
+    std::vector<Pruefpunkt> m_gassiPunkte, m_gassiThreadPunkte;
+    std::atomic<bool> m_gassiGeprueft{false};
+    std::jthread m_gassiThread;
+
+    static bool VollbildAktiv();
+    void NachholenPruefen();
+    int m_zurueckgehalten = 0;
 
     // Bausteine
     float Knopf(Gdiplus::Graphics& g, float rechts, float y, const std::wstring& text, int stil,

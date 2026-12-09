@@ -65,6 +65,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     m_engine.SetzeSensor(Sensor::Autostart, e.autostartWaechter);
     m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
     m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
+    m_engine.SetzeKnochen(e.knochen);
 
     VerlaufLaden();
     HundStilSetzen(e.hundeName, e.rasse, e.fell);
@@ -295,6 +296,11 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             StilAnwenden();
             return 0;
         }
+        if (m_gassi) {
+            if (wp == 27) m_gassi = false;
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (wp == 27 && m_details) {
             m_details.reset();
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -322,6 +328,11 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_TIMER:
+        if (wp == kTimerGassi) {
+            GassiSchritt();
+            return 0;
+        }
+        if (wp == kTimerSekunde) NachholenPruefen();
         if (wp == kTimerBiss) {
             BissSchritt();
             return 0;
@@ -621,12 +632,30 @@ void MainWindow::Klicken(const Klickbereich& b) {
             e.mitWindowsStarten = WhitelistManager::MitWindowsStartenAktiv();
         } else if (b.id == 1) {
             e.benachrichtigungen = !e.benachrichtigungen;
-        } else {
+        } else if (b.id == 2) {
             e.updateHinweis = !e.updateHinweis;
+        } else if (b.id == 3) {
+            e.spielmodus = !e.spielmodus;
+        } else {
+            e.knochen = !e.knochen;
+            if (e.knochen && !KnochenAuslegen()) {
+                e.knochen = false;
+                KnochenEinsammeln();
+                MessageBoxW(m_hwnd, (L"Die Köderdateien konnten nicht angelegt werden:\n" + KnochenOrdner()).c_str(),
+                            L"Bewachter Knochen", MB_ICONWARNING);
+            }
+            m_engine.SetzeKnochen(e.knochen);
+            if (!e.knochen) KnochenEinsammeln();
         }
         m_whitelist.SetzeEinstellungen(e);
         break;
     }
+    case Aktion::GassiStarten:
+        GassiStarten();
+        break;
+    case Aktion::GassiSchliessen:
+        m_gassi = false;
+        break;
     case Aktion::OrdnerHinzufuegen: {
         std::wstring o = DialogAuswahl(m_hwnd, true);
         if (!o.empty() && m_whitelist.OrdnerHinzufuegen(o)) VertrauenHinzufuegen({});
@@ -709,9 +738,10 @@ void MainWindow::EreignisseAbholen() {
         if (e.schwere == Schwere::Alarm) ++neueAlarme;
         if (e.kategorie == Kategorie::Geraet && e.schwere == Schwere::Warnung) geraetWarnung = e.titel + L"\n" + e.pfad;
         // Wiederholte Prozess-/Netzwerk-Funde ersetzen den alten Eintrag, statt den Verlauf zu füllen
-        if (e.kategorie == Kategorie::Prozess || e.kategorie == Kategorie::Netzwerk)
+        // Fernzugriff-Alarme dürfen nicht durch einen gewöhnlichen Prozessfund verdrängt werden
+        if ((e.kategorie == Kategorie::Prozess || e.kategorie == Kategorie::Netzwerk) && !BeginntMit(e.titel, L"Fernzugriff"))
             m_ereignisseGesamt -= std::erase_if(m_ereignisse, [&](const Ereignis& alt) {
-                return alt.kategorie == e.kategorie && alt.pfad == e.pfad;
+                return alt.kategorie == e.kategorie && alt.pfad == e.pfad && !BeginntMit(alt.titel, L"Fernzugriff");
             });
         m_ereignisse.push_front(std::move(e));
     }
@@ -725,7 +755,9 @@ void MainWindow::EreignisseAbholen() {
     // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
     if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(144) + S(10));
 
-    if (neueAlarme == 0 && !geraetWarnung.empty()) Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, true);
+    // Im Spielmodus zählen Mikrofon- und Kamera-Hinweise nicht als Alarm
+    if (neueAlarme == 0 && !geraetWarnung.empty())
+        Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, !(m_whitelist.HoleEinstellungen().spielmodus && VollbildAktiv()));
     if (neueAlarme > 0 && m_whitelist.HoleEinstellungen().benachrichtigungen) {
         // Den neuesten Alarm suchen (liegt vorne in der Liste)
         const Ereignis* erster = nullptr;
@@ -1064,9 +1096,28 @@ void MainWindow::TrayMenue() {
     DestroyMenu(menue);
 }
 
+bool MainWindow::VollbildAktiv() {
+    QUERY_USER_NOTIFICATION_STATE s{};
+    if (FAILED(SHQueryUserNotificationState(&s))) return false;
+    return s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_PRESENTATION_MODE;
+}
+
+void MainWindow::NachholenPruefen() {
+    if (!m_zurueckgehalten || VollbildAktiv()) return;
+    const int n = m_zurueckgehalten;
+    m_zurueckgehalten = 0;
+    Benachrichtigen(L"Während du beschäftigt warst",
+                    std::to_wstring(n) + (n == 1 ? L" Hinweis wartet" : L" Hinweise warten") + L" im Alarm-Log.", false);
+}
+
 void MainWindow::Benachrichtigen(const std::wstring& titel, const std::wstring& text, bool alarm) {
     if (!m_nid.hWnd) return;
-    if (!m_whitelist.HoleEinstellungen().benachrichtigungen) return;
+    const Einstellungen einst = m_whitelist.HoleEinstellungen();
+    if (!einst.benachrichtigungen) return;
+    if (!alarm && einst.spielmodus && VollbildAktiv()) {
+        ++m_zurueckgehalten;
+        return;
+    }
     NOTIFYICONDATAW n = m_nid;
     n.uFlags = NIF_INFO;
     wcsncpy_s(n.szInfoTitle, titel.c_str(), _TRUNCATE);
