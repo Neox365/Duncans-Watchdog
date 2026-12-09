@@ -113,7 +113,9 @@ Befund Beschnuppern(const std::wstring& pfad, bool mitPruefsumme) {
         grund(0, L"Archiv: In den Inhalt schaut er nicht hinein.");
     if (internet && r.ausfuehrbar && r.stufe > 0) grund(r.stufe, L"Und sie kommt aus dem Internet.");
 
-    if (mitPruefsumme) r.sha = Sha256(pfad);
+    // Riesige Dateien würden das Schnüffeln minutenlang aufhalten
+    if (mitPruefsumme && bytes > 1ULL << 30) grund(0, L"Über 1 GB groß: Die Prüfsumme lässt er aus.");
+    else if (mitPruefsumme) r.sha = Sha256(pfad);
     return r;
 }
 

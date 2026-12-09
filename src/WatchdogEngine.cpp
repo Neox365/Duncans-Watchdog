@@ -970,7 +970,7 @@ void WatchdogEngine::FernzugriffPruefen(const std::unordered_map<DWORD, std::pai
         const std::wstring pfad = ProzessPfad(pid);
         if (!pfad.empty() && m_whitelist.IstVertraut(pfad)) continue;
         // Dauerläufer (etwa per Autostart) nur einmal je Programmstand melden, nicht nach jedem Neustart
-        if (erstmals && !art->sitzung && !ErstmalsGemeldet(L"fern|" + Klein(pfad), pfad, true)) continue;
+        if (erstmals && !art->sitzung && !ErstmalsGemeldet(std::wstring(L"fern|") + art->name + L"|" + Klein(pfad), pfad, true)) continue;
         Ereignis e;
         e.kategorie = Kategorie::Prozess;
         // Eine Sitzung oder ein frischer Start ist ernst; was schon beim Wachhund-Start lief, nur ein Hinweis
@@ -1006,7 +1006,7 @@ void WatchdogEngine::KnochenBewachen() {
         m_knochenGemeldet = false;
         return;
     }
-    if (m_knochenGemeldet) return;
+    if (m_knochenGemeldet || !m_knochen.load()) return; // inzwischen abgeschaltet?
     m_knochenGemeldet = true;
     Ereignis e;
     e.kategorie = Kategorie::System;

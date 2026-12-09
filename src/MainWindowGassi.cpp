@@ -46,7 +46,9 @@ void MainWindow::GassiStarten() {
         size_t netz = 0;
         for (const auto& n : m_engine.NetzwerkSchnappschuss())
             if (n.IstAuffaellig()) ++netz;
-        p.push_back(netz ? Pruefpunkt{1, zahl(netz, L"unsigniertes Programm ist", L"unsignierte Programme sind") + L" gerade im Netz."}
+        if (m_engine.IstPausiert() || !m_engine.SensorAktiv(Sensor::Netzwerk))
+            p.push_back({1, L"Netzwerk nicht geprüft: Der Netzwerk-Wächter ist aus oder pausiert."});
+        else p.push_back(netz ? Pruefpunkt{1, zahl(netz, L"unsigniertes Programm ist", L"unsignierte Programme sind") + L" gerade im Netz."}
                          : Pruefpunkt{0, L"Kein unbekanntes Programm ist gerade im Netz."});
 
         std::wstring fern;

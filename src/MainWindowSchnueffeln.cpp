@@ -15,7 +15,11 @@ constexpr ULONGLONG kSchnuefDauer = 1600;
 }
 
 void MainWindow::SchnueffelnStarten(const std::wstring& pfad) {
-    if (pfad.empty() || m_schnuefStart) return; // läuft noch
+    if (pfad.empty()) return;
+    if (m_schnuefStart) { // die vorige Datei wird noch gelesen
+        MessageBeep(MB_ICONINFORMATION);
+        return;
+    }
     if (m_schnuefThread.joinable()) m_schnuefThread.join();
     m_gassi = false;
     m_details.reset();
@@ -76,6 +80,7 @@ void MainWindow::SchnueffelnZeichnen(Graphics& g, float breite, float hoehe) {
                      HundZustand::Wachsam, false, pose);
         Text(g, L"Schnüff, schnüff …", m_schrift.normalText.get(), farbe::TextGedimmt, RectF(x, karte.Y + S(215), b - S(48), S(24)), false,
              StringAlignmentCenter);
+        Knopf(g, karte.GetRight() - S(20), karte.GetBottom() - S(44), L"Abbrechen", Sekundaer, Aktion::SchnueffelnSchliessen);
         return;
     }
 

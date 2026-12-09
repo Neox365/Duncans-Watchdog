@@ -298,7 +298,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (!m_schnuefDatei.empty()) {
-            if (wp == 27 && !m_schnuefStart) m_schnuefDatei.clear();
+            if (wp == 27) m_schnuefDatei.clear();
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return 0;
         }
@@ -659,9 +659,14 @@ void MainWindow::Klicken(const Klickbereich& b) {
             e.knochen = !e.knochen;
             if (e.knochen && !KnochenAuslegen()) {
                 e.knochen = false;
+                const std::wstring was = KnochenPruefen(); // vor dem Einsammeln fragen
                 KnochenEinsammeln();
-                MessageBoxW(m_hwnd, (L"Die Köderdateien konnten nicht angelegt werden:\n" + KnochenOrdner()).c_str(),
-                            L"Bewachter Knochen", MB_ICONWARNING);
+                const std::wstring text =
+                    was.empty() ? L"Die Köderdateien konnten nicht angelegt werden:\n" + KnochenOrdner()
+                                : was + L".\n\nVeränderte Dateien überschreibt der Wachhund nie. Sieh sie dir im Ordner an, "
+                                        L"lösche sie und schalte den Knochen dann wieder ein.";
+                MessageBoxW(m_hwnd, text.c_str(), L"Bewachter Knochen", MB_ICONWARNING);
+                if (!was.empty()) ShellExecuteW(m_hwnd, L"open", KnochenOrdner().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             m_engine.SetzeKnochen(e.knochen);
             if (!e.knochen) KnochenEinsammeln();
