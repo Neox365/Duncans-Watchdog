@@ -10,6 +10,7 @@
 #include "Log.h"
 #include "WhitelistManager.h"
 #include "Wachposten.h"
+#include "Quarantaene.h"
 
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -28,6 +29,7 @@ inline constexpr UINT_PTR kTimerHund = 2;
 inline constexpr UINT_PTR kTimerIcon = 3;
 inline constexpr UINT_PTR kTimerBiss = 4;
 inline constexpr UINT_PTR kTimerGassi = 5;
+inline constexpr UINT_PTR kTimerSchnueffeln = 6;
 inline constexpr UINT kMenueOeffnen = 1001;
 inline constexpr UINT kMenuePause   = 1002;
 inline constexpr UINT kMenueBeenden = 1003;
@@ -117,7 +119,7 @@ inline void ImExplorerZeigen(const std::wstring& pfad) {
 }
 
 // Ordner- bzw. Datei-Auswahl (IFileOpenDialog)
-inline std::wstring DialogAuswahl(HWND besitzer, bool ordner) {
+inline std::wstring DialogAuswahl(HWND besitzer, bool ordner, bool beliebig = false) {
     std::wstring ergebnis;
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return {};
@@ -126,6 +128,9 @@ inline std::wstring DialogAuswahl(HWND besitzer, bool ordner) {
     if (ordner) {
         dlg->SetOptions(optionen | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
         dlg->SetTitle(L"Vertrauenswürdigen Ordner wählen");
+    } else if (beliebig) {
+        dlg->SetOptions(optionen | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NODEREFERENCELINKS);
+        dlg->SetTitle(L"Welche Datei soll er beschnuppern?");
     } else {
         COMDLG_FILTERSPEC filter[] = {{L"Programme (*.exe)", L"*.exe"}, {L"Alle Dateien", L"*.*"}};
         dlg->SetFileTypes(2, filter);

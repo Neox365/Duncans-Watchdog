@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "DogGraphics.h"
+#include "Schnueffler.h"
 #include "Updater.h"
 #include "WatchdogEngine.h"
 
@@ -43,7 +44,7 @@ private:
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
         DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
-        SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen,
+        SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen, DateiWaehlen, SchnueffelnSchliessen,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
 
@@ -98,6 +99,17 @@ private:
     std::vector<Pruefpunkt> m_gassiPunkte, m_gassiThreadPunkte;
     std::atomic<bool> m_gassiGeprueft{false};
     std::jthread m_gassiThread;
+
+    // Datei beschnuppern (auch per Hineinziehen); m_threadBefund gehört bis m_schnuefGeprueft dem Thread
+    void SchnueffelnStarten(const std::wstring& pfad);
+    void SchnueffelnSchritt();
+    void SchnueffelnZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    std::wstring m_schnuefDatei;                // leer = Fenster zu
+    ULONGLONG m_schnuefStart = 0;               // 0 = nicht am Schnüffeln
+    std::optional<Befund> m_befund;
+    Befund m_threadBefund;
+    std::atomic<bool> m_schnuefGeprueft{false};
+    std::jthread m_schnuefThread;
 
     static bool VollbildAktiv();
     void NachholenPruefen();

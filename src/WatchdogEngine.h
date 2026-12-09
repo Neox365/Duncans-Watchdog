@@ -165,6 +165,9 @@ private:
     void GeraetePruefen();   // Mikrofon- und Kamerazugriffe unbekannter Programme
     void FernzugriffPruefen(const std::unordered_map<DWORD, std::pair<std::wstring, DWORD>>& prozesse, bool erstmals);
     void KnochenBewachen();
+    void DownloadsSchnueffeln(); // neue Dateien in „Downloads“, nur im Prozess-Thread
+    std::unordered_map<std::wstring, ULONGLONG> m_downloads; // Name -> Größe; kUngeprueft-Bit = noch nicht beschnuppert
+    bool m_downloadsBekannt = false;
     std::atomic<bool> m_knochen{false};
     bool m_knochenGemeldet = false;             // nur im Prozess-Thread
     std::unordered_set<std::wstring> m_fernAktiv; // nur im Prozess-Thread

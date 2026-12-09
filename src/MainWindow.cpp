@@ -66,6 +66,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
     m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
     m_engine.SetzeKnochen(e.knochen);
+    DragAcceptFiles(m_hwnd, TRUE);
 
     VerlaufLaden();
     HundStilSetzen(e.hundeName, e.rasse, e.fell);
@@ -296,6 +297,11 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             StilAnwenden();
             return 0;
         }
+        if (!m_schnuefDatei.empty()) {
+            if (wp == 27 && !m_schnuefStart) m_schnuefDatei.clear();
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (m_gassi) {
             if (wp == 27) m_gassi = false;
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -327,7 +333,20 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
 
+    case WM_DROPFILES: {
+        const HDROP drop = reinterpret_cast<HDROP>(wp);
+        wchar_t pfad[MAX_PATH * 4] = {};
+        const bool ok = DragQueryFileW(drop, 0, pfad, static_cast<UINT>(std::size(pfad))) != 0; // nur die erste Datei
+        DragFinish(drop);
+        if (ok && m_lernen.empty()) SchnueffelnStarten(pfad);
+        return 0;
+    }
+
     case WM_TIMER:
+        if (wp == kTimerSchnueffeln) {
+            SchnueffelnSchritt();
+            return 0;
+        }
         if (wp == kTimerGassi) {
             GassiSchritt();
             return 0;
@@ -650,6 +669,12 @@ void MainWindow::Klicken(const Klickbereich& b) {
         m_whitelist.SetzeEinstellungen(e);
         break;
     }
+    case Aktion::DateiWaehlen:
+        SchnueffelnStarten(DialogAuswahl(m_hwnd, false, true));
+        break;
+    case Aktion::SchnueffelnSchliessen:
+        m_schnuefDatei.clear();
+        break;
     case Aktion::GassiStarten:
         GassiStarten();
         break;
@@ -876,6 +901,7 @@ void MainWindow::QuarantaeneFragen(const std::wstring& pfad) {
     ZustandAktualisieren();
     VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+    m_schnuefDatei.clear();
     BissStarten(vorher);
 }
 

@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "Verstecke.h"
 #include "Wachposten.h"
+#include "Schnueffler.h"
 #include "WhitelistManager.h"
 
 #include <winsock2.h>
@@ -906,12 +907,14 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
 
         if (!SensorLaeuft(Sensor::Prozess)) {
             basisGueltig = false; // nach dem Fortsetzen wird eine neue Ausgangsbasis genommen
+            m_downloadsBekannt = false;
             continue;
         }
         if (runde % 4 == 0) { // alle 2 Sekunden
             GeraetePruefen();
             FernzugriffPruefen(jetzt, runde == 0);
             KnochenBewachen();
+            DownloadsSchnueffeln();
         }
         ++runde;
         if (basisGueltig) {
@@ -1011,6 +1014,57 @@ void WatchdogEngine::KnochenBewachen() {
     e.titel = L"Jemand war am Knochen: " + was;
     e.detail = L"Nicht du? Netz trennen, mit Defender prüfen. Ordner: Dokumente\\_Wachhund-Knochen";
     Melden(std::move(e));
+}
+
+void WatchdogEngine::DownloadsSchnueffeln() {
+    constexpr ULONGLONG kOffen = 1ULL << 63;
+    PWSTR p = nullptr;
+    std::wstring ordner;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &p))) ordner = p;
+    CoTaskMemFree(p);
+    if (ordner.empty()) return;
+
+    std::unordered_map<std::wstring, ULONGLONG> jetzt;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileExW((ordner + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const std::wstring name = fd.cFileName;
+        const std::wstring klein = Klein(name);
+        bool unfertig = false; // halbe Downloads der Browser
+        for (const wchar_t* e : {L".crdownload", L".part", L".partial", L".tmp", L".download", L".opdownload"})
+            if (klein.size() >= wcslen(e) && klein.compare(klein.size() - wcslen(e), std::wstring::npos, e) == 0) unfertig = true;
+        if (unfertig) continue;
+        const ULONGLONG groesse = (static_cast<ULONGLONG>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        const auto alt = m_downloads.find(name);
+        if (!m_downloadsBekannt || (alt != m_downloads.end() && !(alt->second & kOffen))) {
+            jetzt[name] = groesse; // schon bekannt
+            continue;
+        }
+        // Neu: erst beschnuppern, wenn die Größe stillsteht und niemand mehr schreibt
+        jetzt[name] = groesse | kOffen;
+        if (alt == m_downloads.end() || (alt->second & ~kOffen) != groesse || groesse == 0) continue;
+        const std::wstring pfad = ordner + L"\\" + name;
+        HANDLE h = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        CloseHandle(h);
+        jetzt[name] = groesse;
+
+        const Befund b = Beschnuppern(pfad, false);
+        if (b.stufe == 0 || m_whitelist.IstVertraut(pfad)) continue;
+        Ereignis e;
+        e.kategorie = Kategorie::System;
+        e.schwere = b.stufe == 2 ? Schwere::Alarm : Schwere::Warnung;
+        e.titel = L"Download: " + name + (b.stufe == 2 ? L" – nicht öffnen!" : L" riecht komisch");
+        e.detail = b.gruende.front() + L"  ·  " + b.herkunft;
+        e.pfad = pfad;
+        e.signatur = SignaturPruefen(pfad);
+        Melden(std::move(e));
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    m_downloads = std::move(jetzt);
+    m_downloadsBekannt = true;
 }
 
 std::vector<StartEintrag> WatchdogEngine::StartProtokoll() const {

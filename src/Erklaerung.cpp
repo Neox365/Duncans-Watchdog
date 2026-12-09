@@ -8,6 +8,9 @@ namespace wd {
 std::wstring Einschaetzung(const Ereignis& e) {
     const std::wstring p = Klein(e.pfad), t = Klein(e.titel);
     if (e.vertraut) return L"Du hast diesem Programm vertraut.";
+    if (BeginntMit(t, L"download:"))
+        return Enthaelt(t, L"nicht öffnen") ? L"Ernst nehmen: Diese Datei tarnt sich oder wurde verändert."
+                                            : L"Kurz prüfen: Hast du die Datei selbst geladen und erwartest du genau das?";
     if (BeginntMit(t, L"fernzugriff")) return L"Ernst nehmen, wenn du nicht gerade selbst jemandem Zugriff gibst, dem du vertraust.";
     if (Enthaelt(t, L"knochen")) return L"Ernst nehmen, wenn du die Datei nicht selbst angefasst hast.";
     if (BeginntMit(t, L"schutz abgeschaltet") || Enthaelt(t, L"defender-ausnahme")) return L"Ernst nehmen, wenn du das nicht selbst eingestellt hast.";
