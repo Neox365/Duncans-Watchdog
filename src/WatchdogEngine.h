@@ -122,6 +122,7 @@ public:
     bool IstPausiert() const { return m_pausiert.load(); }
     void SetzeSensor(Sensor s, bool aktiv);
     void SetzeKnochen(bool aktiv) { m_knochen.store(aktiv); }
+    void SetzeEntwicklermodus(bool aktiv) { m_entwicklermodus.store(aktiv); }
     bool SensorAktiv(Sensor s) const { return m_sensorAktiv[static_cast<int>(s)].load(); }
 
     // Holt alle seit dem letzten Aufruf gesammelten Ereignisse (UI-Thread).
@@ -169,6 +170,11 @@ private:
     std::unordered_map<std::wstring, ULONGLONG> m_downloads; // Name -> Größe; kUngeprueft-Bit = noch nicht beschnuppert
     bool m_downloadsBekannt = false;
     std::atomic<bool> m_knochen{false};
+    std::atomic<bool> m_entwicklermodus{false};
+    // Programme, deren letzter Start von Claude kam (Pfad klein)
+    mutable std::mutex m_vonClaudeMutex;
+    std::unordered_set<std::wstring> m_vonClaude;
+    bool VonClaude(const std::wstring& pfadKlein) const; // false, wenn der Entwicklermodus aus ist
     bool m_knochenGemeldet = false;             // nur im Prozess-Thread
     std::unordered_set<std::wstring> m_fernAktiv; // nur im Prozess-Thread
     bool m_rdpAktiv = false;

@@ -31,6 +31,7 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 - **Konten und Zertifikate:** neue Benutzer, neue Administratoren, neue Stammzertifikate.
 - **Bewachter Knochen** (standardmäßig aus): vier Köderdateien in `Dokumente\_Wachhund-Knochen`. Ein Warnzeichen gegen Verschlüsselungstrojaner, kein Schutz davor.
 - **Spielmodus:** bei Vollbild nur Alarme, der Rest folgt danach.
+- **Entwicklermodus** (standardmäßig aus): Programme, die Claude startet (von Anthropic signierte `claude.exe` in der Startkette), erscheinen nur als Info, auch nach einem Neubau. Autostart-Einträge und ungültige Signaturen melden sich weiterhin. Das lockert den Schutz: auch Schädliches, das Claude ausführt, bleibt leise.
 - **Gassi-Runde:** alles auf Knopfdruck prüfen, mit Schulnote.
 - **Datei beschnuppern:** Datei ins Fenster ziehen und Signatur, Internet-Herkunft (nur der Rechnername), SHA-256 und Tarnungen sehen. Alles lokal; kein Virenscanner.
 - **Downloads-Schnüffler:** meldet neue getarnte Dateien, Skripte und unsignierte Programme in `Downloads`, bevor du sie startest. Archive öffnet er nicht.

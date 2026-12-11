@@ -572,8 +572,10 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
         {L"Spielmodus", L"Bei Vollbild stören nur echte Alarme. Den Rest meldet er danach.", e.spielmodus, Aktion::OptionUmschalten, 3},
         {L"Bewachter Knochen", L"Legt vier Köderdateien in „Dokumente“ und bellt, wenn sich jemand daran vergreift.", e.knochen,
          Aktion::OptionUmschalten, 4},
+        {L"Entwicklermodus", L"Was Claude startet, wird nur still notiert. Autostart-Einträge melden sich weiterhin.",
+         e.entwicklermodus, Aktion::OptionUmschalten, 5},
     };
-    zeilenKarte(optionen, 5);
+    zeilenKarte(optionen, 6);
 
     // --- Dein Hund ------------------------------------------------------------------
     y += S(28);

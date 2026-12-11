@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace wd {
 
@@ -13,6 +14,7 @@ struct Herkunft {
     std::wstring ursache; // Klartext, z. B. "Geplante Aufgabe „ZoomUpdateTask“"
     std::wstring kette;   // "explorer.exe → cmd.exe → bash.exe"
     std::wstring befehl;  // Befehlszeile (wird nie auf die Festplatte geschrieben)
+    std::vector<DWORD> vorfahren; // Prozessnummern der Elternkette, nächste zuerst
 };
 
 // Nicht thread-sicher: gehört dem Prozess-Thread (der COM initialisiert haben muss).

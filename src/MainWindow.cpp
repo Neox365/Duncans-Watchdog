@@ -66,6 +66,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
     m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
     m_engine.SetzeKnochen(e.knochen);
+    m_engine.SetzeEntwicklermodus(e.entwicklermodus);
     DragAcceptFiles(m_hwnd, TRUE);
 
     VerlaufLaden();
@@ -655,6 +656,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
             e.updateHinweis = !e.updateHinweis;
         } else if (b.id == 3) {
             e.spielmodus = !e.spielmodus;
+        } else if (b.id == 5) {
+            e.entwicklermodus = !e.entwicklermodus;
+            m_engine.SetzeEntwicklermodus(e.entwicklermodus);
         } else {
             e.knochen = !e.knochen;
             if (e.knochen && !KnochenAuslegen()) {

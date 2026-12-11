@@ -157,12 +157,13 @@ Herkunft HerkunftErmittler::Ermitteln(DWORD pid, const std::wstring& name, DWORD
     DWORD kind = pid, eltern = elternPid;
     std::wstring kindName = name;
     ULONGLONG zeitKind = Startzeit(pid, true);
-    for (int i = 0; i < 6 && eltern > 4 && eltern != kind && !IstWurzel(kindName); ++i) {
+    for (int i = 0; i < 12 && eltern > 4 && eltern != kind && !IstWurzel(kindName); ++i) {
         auto it = m_bekannt.find(eltern);
         if (it == m_bekannt.end()) break;
         const ULONGLONG zeitEltern = it->second.start;
         if (zeitKind && zeitEltern && zeitEltern > zeitKind) break; // PID wurde wiederverwendet
         kette.push_back(it->second.name);
+        h.vorfahren.push_back(eltern);
         if (i == 0) elternName = it->second.name;
         kind = eltern;
         kindName = it->second.name;

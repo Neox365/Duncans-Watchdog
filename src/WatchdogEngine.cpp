@@ -1072,12 +1072,20 @@ std::vector<StartEintrag> WatchdogEngine::StartProtokoll() const {
     return {m_starts.begin(), m_starts.end()};
 }
 
+bool WatchdogEngine::VonClaude(const std::wstring& pfadKlein) const {
+    if (!m_entwicklermodus.load()) return false;
+    std::lock_guard lock(m_vonClaudeMutex);
+    return m_vonClaude.contains(pfadKlein);
+}
+
 bool WatchdogEngine::VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k) {
     if (!m_whitelist.IstVeraendert(pfad)) return false;
-    if (ErstmalsGemeldet(L"neu|" + Klein(pfad), pfad, false)) {
+    const bool still = VonClaude(Klein(pfad));
+    // Eigener Schlüssel: startet es später jemand anderes, gibt es trotzdem Alarm
+    if (ErstmalsGemeldet((still ? L"devneu|" : L"neu|") + Klein(pfad), pfad, false)) {
         Ereignis e;
         e.kategorie = k;
-        e.schwere = Schwere::Alarm;
+        e.schwere = still ? Schwere::Info : Schwere::Alarm;
         e.titel = L"Vertrautes Programm wurde verändert: " + DateiName(pfad);
         e.detail = L"Der Inhalt passt nicht mehr zur gespeicherten Prüfsumme. Nur erneut vertrauen, wenn du es selbst aktualisiert hast.";
         e.pfad = pfad;
@@ -1114,6 +1122,24 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         if (m_starts.size() > 500) m_starts.pop_back();
     }
     if (pfad.empty() || IstSystemPfad(klein)) return;
+
+    // Entwicklermodus: steckt ein echtes, von Anthropic signiertes Claude in der Elternkette?
+    bool vonClaude = false;
+    if (m_entwicklermodus.load()) {
+        for (DWORD vorfahr : herkunft.vorfahren) {
+            const std::wstring p = ProzessPfad(vorfahr);
+            if (Klein(DateiName(p)) != L"claude.exe") continue;
+            const SignaturInfo s = SignaturPruefen(p);
+            if (s.IstSigniert() && s.herausgeber == L"Anthropic, PBC") {
+                vonClaude = true;
+                break;
+            }
+        }
+        std::lock_guard lock(m_vonClaudeMutex);
+        if (vonClaude) m_vonClaude.insert(klein);
+        else m_vonClaude.erase(klein);
+    }
+
     if (m_whitelist.IstVertraut(pfad)) return;
     if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return;
 
@@ -1125,7 +1151,7 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
 
     // Jede .exe nur einmal pro Sitzung melden (verhindert Spam bei Build-Tools u. Ä.)
     // Warnungen nur einmal überhaupt, Alarme einmal pro Sitzung
-    if (!ErstmalsGemeldet(L"proz|" + klein, pfad, !(kritisch && !signiert))) return;
+    if (!ErstmalsGemeldet((vonClaude ? L"devproz|" : L"proz|") + klein, pfad, !vonClaude && !(kritisch && !signiert))) return;
 
     Ereignis e;
     e.kategorie = Kategorie::Prozess;
@@ -1152,6 +1178,11 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         e.titel = L"Unsignierter Prozess gestartet: " + exeName;
         e.detail = sig.status == SignaturStatus::Ungueltig ? L"Die digitale Signatur ist ungültig oder nicht vertrauenswürdig."
                                                            : L"Die Datei besitzt keine digitale Signatur.";
+    }
+    // Eine ungültige Signatur bleibt auch im Entwicklermodus auffällig
+    if (vonClaude && sig.status != SignaturStatus::Ungueltig) {
+        e.schwere = Schwere::Info;
+        e.detail += L" Von Claude gestartet (Entwicklermodus).";
     }
     Melden(std::move(e));
 }
