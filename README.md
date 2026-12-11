@@ -61,8 +61,8 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - **Bericht exportieren:** Funde und Startprotokoll (ohne Befehlszeilen) als Textdatei in `data\\export`.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
 - **Autostart:** alle vorhandenen Autostart-Einträge mit Signatur, deaktivieren und wieder aktivieren.
-- **Sensoren & Whitelist:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
-- **Installieren** (unter *Sensoren & Whitelist*) kopiert das Programm nach `%LOCALAPPDATA%\\Programs\\DuncansWatchdog` und legt einen Startmenü-Eintrag an.
+- **Einstellungen:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
+- **Installieren** (unter *Einstellungen*) kopiert das Programm nach `%LOCALAPPDATA%\\Programs\\DuncansWatchdog` und legt einen Startmenü-Eintrag an.
 - `DuncansWatchdog.exe --tray` startet direkt unsichtbar im Tray (so trägt sich der Autostart ein).
 
 ## Daten (portabel)
@@ -72,9 +72,14 @@ Alles liegt neben der `.exe` im Ordner `data\` und wird **nicht** ins Repository
 ```
 data\settings.json    Sensor-Schalter und Optionen
 data\whitelist.json   vertrauenswürdige Ordner und Programme
-data\watchdog.log     Protokoll aller Funde (rotiert ab 2 MB)
+data\watchdog.log     Protokoll aller Funde (rotiert ab 2 MB nach watchdog.old.log)
 data\verlauf.json     Funde des Alarm-Logs (bleiben nach Neustart erhalten)
 data\autostart.json   letzter Autostart-Stand (erkennt Änderungen bei beendetem Wachhund)
+data\gesehen.json     schon gemeldete Funde (werden nach Neustart nicht erneut gemeldet)
+data\pruefsummen.json Siegel, erkennt Änderungen an der Whitelist von außen
+data\statistik.json   Tageszähler für den Wochenbericht
+data\quarantaene\     verschobene Dateien
+data\export\          exportierte Berichte
 ```
 
 ## Bauen
@@ -88,19 +93,31 @@ Voraussetzung: Visual Studio 2022 oder 2026 mit „Desktopentwicklung mit C++“
 Ergebnis: `bin\Release\DuncansWatchdog.exe` (statisch gelinkt, keine Laufzeit-DLLs nötig).
 Alternativ den Ordner direkt in Visual Studio öffnen (*Datei → Öffnen → Ordner*) – das CMake-Projekt wird automatisch erkannt.
 
-Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`, `bcrypt`, `winhttp` (nur Update-Knopf), `version`.
+Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi`, `wintrust`, `crypt32`, `gdiplus`, `shell32`, `ole32`, `user32`, `gdi32`, `dwmapi`, `ws2_32`, `shlwapi`, `taskschd`, `oleaut32`, `bcrypt`, `winhttp` (nur Update-Knopf), `version`, `netapi32`.
 
 ## Projektstruktur
 
 ```
 src\main.cpp               Einstiegspunkt, Einzelinstanz, GDI+/COM
 src\WatchdogEngine.*       die drei Sensoren, Signaturprüfung, Prozess beenden
+src\Wachposten.*           Fernzugriff, Windows-Schutz, Konten, Zertifikate, Knochen
+src\Verstecke.*            weitere Autostart-Verstecke: RunOnce, Aufgaben, Dienste
+src\Herkunft.*             wer einen Prozess gestartet hat und warum
+src\Geraete.*              Mikrofon- und Kamerazugriffe
+src\Schnueffler.*          Datei beschnuppern: Signatur, Herkunft, Tarnungen
+src\Erklaerung.*           „Ist das schlimm?“ zu jedem Fund
+src\Quarantaene.*          Dateien wegsperren und wiederherstellen
 src\WhitelistManager.*     Rudel-Whitelist und Einstellungen (JSON)
-src\DogGraphics.*          Wachhund-Emblem in 4 Zuständen, Icons
-src\MainWindow*            Oberfläche (4 Tabs), Tray, Benachrichtigungen
-src\Verstecke.*            RunOnce, Aufgaben, Dienste, hosts/Proxy
-src\Hash.*, Geraete.*      Prüfsummen, Mikrofon/Kamera
+src\Statistik.*            Zähler für den Wochenbericht
+src\Updater.*              Update über GitHub-Releases
+src\UpdateSchluessel.h     öffentlicher Schlüssel für die Update-Signatur
 src\Installer.*            Installation pro Benutzer
+src\MainWindow*            Oberfläche (6 Tabs), Dialoge, Tray, Benachrichtigungen
+src\DogGraphics.*          Wachhund-Emblem in 4 Zuständen, Icons
+src\Hash.*                 SHA-256
 src\Json.*, Log.*          kleiner JSON-Parser, Protokoll
 src\Common.h               Farben, Hilfsfunktionen
+tools\IconErzeugen.cpp     erzeugt beim Bauen das .exe-Icon
+tools\Schluessel.ps1       erzeugt den Update-Signaturschlüssel
+Release.ps1                baut und signiert ein Release
 ```
