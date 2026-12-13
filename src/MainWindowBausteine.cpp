@@ -129,6 +129,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         float fw = static_cast<float>(w), fh = static_cast<float>(h);
         KopfzeileZeichnen(g, fw);
         switch (m_tab) {
+        case 6: StatusZeichnen(g, fw, fh); break;
         case 0: AlarmLogZeichnen(g, fw, fh); break;
         case 1: NetzwerkZeichnen(g, fw, fh); break;
         case 2: AutostartZeichnen(g, fw, fh); break;
@@ -171,7 +172,7 @@ void MainWindow::KopfzeileZeichnen(Graphics& g, float breite) {
 
     // Tabs oben rechts
     float x = breite - S(20);
-    for (int platz = 5; platz >= 0; --platz) {
+    for (int platz = 6; platz >= 0; --platz) {
         const int i = kTabFolge[platz];
         std::wstring name = kTabNamen[i];
         float tb = TextBreite(g, name, m_schrift.fett.get()) + S(26);

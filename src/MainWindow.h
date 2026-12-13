@@ -1,4 +1,4 @@
-// MainWindow.h – Hauptfenster (3 Tabs), System-Tray-Steuerung und Benachrichtigungen
+// MainWindow.h – Hauptfenster, System-Tray-Steuerung und Benachrichtigungen
 //
 // Die Oberfläche wird vollständig selbst mit GDI+ gezeichnet (doppelt gepuffert).
 // Klickbare Flächen werden beim Zeichnen als "Klickbereiche" registriert und beim
@@ -43,7 +43,7 @@ private:
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
         OrdnerVertrauen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
-        DetailsZeigen, DetailsSchliessen, ShaKopieren, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
+        DetailsZeigen, DetailsSchliessen, ShaKopieren, VirusTotal, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen, DateiWaehlen, SchnueffelnSchliessen,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
@@ -67,6 +67,7 @@ private:
     // --- Zeichnen ---------------------------------------------------------------
     void Zeichnen(HDC hdc);
     void KopfzeileZeichnen(Gdiplus::Graphics& g, float breite);
+    void StatusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void AlarmLogZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void EreignisKarteZeichnen(Gdiplus::Graphics& g, const Ereignis& e, const Gdiplus::RectF& karte);
     void NetzwerkZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
@@ -184,8 +185,8 @@ private:
 
     UINT m_dpi = 96;
     Schriften m_schrift;
-    int m_tab = 0;
-    float m_scroll[6] = {};
+    int m_tab = 6;                     // 6 = Statusseite (Startbild)
+    float m_scroll[7] = {};
     int m_startFilter = 0; // 0 alle, 1 Konsolen & Skripte, 2 unsigniert
     float m_inhaltHoehe = 0;
     Gdiplus::RectF m_listenRect;

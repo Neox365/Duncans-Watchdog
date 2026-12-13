@@ -195,7 +195,10 @@ void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
     }
     const float ky = karte.GetBottom() - S(48);
     float l = Knopf(g, karte.GetRight() - S(20), ky, L"Schließen", Primaer, Aktion::DetailsSchliessen) - S(8);
-    if (!d.sha.empty()) Knopf(g, l, ky, L"SHA-256 kopieren", Sekundaer, Aktion::ShaKopieren, 0, 0, d.sha);
+    if (!d.sha.empty()) {
+        l = Knopf(g, l, ky, L"SHA-256 kopieren", Sekundaer, Aktion::ShaKopieren, 0, 0, d.sha) - S(8);
+        Knopf(g, l, ky, L"Bei VirusTotal nachschlagen", Sekundaer, Aktion::VirusTotal, 0, 0, d.sha);
+    }
 }
 
 void MainWindow::LernmodusZeichnen(Graphics& g, float breite, float hoehe) {

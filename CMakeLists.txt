@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DuncansWatchdog VERSION 0.3.8 LANGUAGES CXX RC)
+project(DuncansWatchdog VERSION 0.3.9 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "Duncan's Watchdog wird mit MSVC (Visual Studio) gebaut.")
@@ -74,6 +74,7 @@ add_executable(DuncansWatchdog WIN32
     src/MainWindowBausteine.cpp
     src/MainWindowAnsichten.cpp
     src/MainWindowDialoge.cpp
+    src/MainWindowStatus.cpp
     src/resource.rc
     src/app.manifest          # CMake bettet das Manifest direkt in die .exe ein
 )

@@ -51,6 +51,8 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 
 - **X** schließt das Fenster in den System-Tray. Rechtsklick auf das Hunde-Symbol: *Wachhund öffnen*, *Überwachung pausieren/fortsetzen*, *Beenden*.
 - Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar).
+- **Status** (Startbild): Gesamtlage, die drei Wächter und die offenen Funde auf einen Blick.
+- **Bei VirusTotal nachschlagen** (in den Details eines Fundes): öffnet im Browser die Suche nach der SHA-256. Die Datei wird nicht hochgeladen; nur beim Klick geht die Prüfsumme an VirusTotal.
 - **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
 - **Starts:** jeder neue Prozess mit Auslöser (geplante Aufgabe, Dienst, Autostart, Explorer, Elternprogramm), Startkette und Befehlszeile (nur im Arbeitsspeicher).
 - **Quarantäne:** verdächtige Dateien (nicht aus Windows/Program Files) nach `data\\quarantaene` verschieben; unter *Einstellungen* wiederherstellen oder löschen.
@@ -113,7 +115,7 @@ src\Statistik.*            Zähler für den Wochenbericht
 src\Updater.*              Update über GitHub-Releases
 src\UpdateSchluessel.h     öffentlicher Schlüssel für die Update-Signatur
 src\Installer.*            Installation pro Benutzer
-src\MainWindow*            Oberfläche (6 Tabs), Dialoge, Tray, Benachrichtigungen
+src\MainWindow*            Oberfläche (7 Tabs), Dialoge, Tray, Benachrichtigungen
 src\DogGraphics.*          Wachhund-Emblem in 4 Zuständen, Icons
 src\Hash.*                 SHA-256
 src\Json.*, Log.*          kleiner JSON-Parser, Protokoll

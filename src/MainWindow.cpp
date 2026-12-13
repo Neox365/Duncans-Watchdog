@@ -50,7 +50,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     DpiAnwenden(GetDpiForWindow(m_hwnd));
 
     // Mittig auf dem Arbeitsbereich platzieren
-    int b = static_cast<int>(S(1040)), h = static_cast<int>(S(740));
+    int b = static_cast<int>(S(1140)), h = static_cast<int>(S(740));
     HMONITOR mon = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
@@ -196,7 +196,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
 
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-        mmi->ptMinTrackSize.x = static_cast<LONG>(S(1040));
+        mmi->ptMinTrackSize.x = static_cast<LONG>(S(1140));
         mmi->ptMinTrackSize.y = static_cast<LONG>(S(600));
         return 0;
     }
@@ -328,7 +328,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == VK_HOME) Scrollen(-1e9f);
         else if (wp == VK_END) Scrollen(1e9f);
         else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
-            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 5 : 1)) % 6;
+            m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 6 : 1)) % 7;
             if (m_tab == 2) AutostartListeLaden();
             InvalidateRect(m_hwnd, nullptr, FALSE);
         }
@@ -437,7 +437,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_APP_TAB) {
-        Zeigen(static_cast<int>(wp) % 6);
+        Zeigen(static_cast<int>(wp) % 7);
         return 0;
     }
     if (msg == WM_APP_TRAY) {
@@ -591,6 +591,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
         break;
     case Aktion::DetailsSchliessen:
         m_details.reset();
+        break;
+    case Aktion::VirusTotal: // nur die Prüfsumme geht an den Browser, nie die Datei
+        ShellExecuteW(m_hwnd, L"open", (L"https://www.virustotal.com/gui/file/" + b.text).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     case Aktion::ShaKopieren:
         if (OpenClipboard(m_hwnd)) {

@@ -38,8 +38,8 @@ inline constexpr size_t kMaxEreignisse = 500;
 
 enum KnopfStil { Primaer = 0, Sekundaer = 1, Gefahr = 2, Erfolg = 3 };
 
-inline const wchar_t* const kTabNamen[6] = {L"Alarm-Log", L"Netzwerk", L"Autostart", L"Einstellungen", L"Starts", L"Hilfe"};
-inline constexpr int kTabFolge[6] = {0, 4, 1, 2, 3, 5}; // Reihenfolge in der Kopfzeile
+inline const wchar_t* const kTabNamen[7] = {L"Alarm-Log", L"Netzwerk", L"Autostart", L"Einstellungen", L"Starts", L"Hilfe", L"Status"};
+inline constexpr int kTabFolge[7] = {6, 0, 4, 1, 2, 3, 5}; // Reihenfolge in der Kopfzeile
 
 inline GraphicsPath* RundPfad(GraphicsPath& p, const RectF& r, float radius) {
     float d = std::min(radius * 2, std::min(r.Width, r.Height));

@@ -1,4 +1,4 @@
-// MainWindowAnsichten.cpp – die vier Tabs
+// MainWindowAnsichten.cpp – die Tabs
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
 #include "Erklaerung.h"
