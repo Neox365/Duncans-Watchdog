@@ -12,6 +12,11 @@ std::wstring Einschaetzung(const Ereignis& e) {
         return Enthaelt(t, L"nicht öffnen") ? L"Ernst nehmen: Diese Datei tarnt sich oder wurde verändert."
                                             : L"Kurz prüfen: Hast du die Datei selbst geladen und erwartest du genau das?";
     if (BeginntMit(t, L"fernzugriff")) return L"Ernst nehmen, wenn du nicht gerade selbst jemandem Zugriff gibst, dem du vertraust.";
+    if (Enthaelt(t, L"remotedesktop")) return L"Ernst nehmen, wenn du Remotedesktop nicht selbst eingeschaltet hast.";
+    if (Enthaelt(t, L"netzwerkfreigabe")) return L"Kurz prüfen: Hast du diesen Ordner selbst im Netzwerk freigegeben?";
+    if (Enthaelt(t, L"gekaperter programmstart"))
+        return L"Ernst nehmen: Statt des Programms startet ein anderes. Entwicklerwerkzeuge wie Process Explorer tun das auch.";
+    if (Enthaelt(t, L"wmi-autostart")) return L"Ernst nehmen: Ein beliebtes Versteck, das normale Programme selten nutzen.";
     if (Enthaelt(t, L"knochen")) return L"Ernst nehmen, wenn du die Datei nicht selbst angefasst hast.";
     if (BeginntMit(t, L"schutz abgeschaltet") || Enthaelt(t, L"defender-ausnahme")) return L"Ernst nehmen, wenn du das nicht selbst eingestellt hast.";
     if (Enthaelt(t, L"stammzertifikat")) return L"Kurz prüfen: Hast du gerade einen Virenscanner, ein VPN oder Firmen-Software installiert?";

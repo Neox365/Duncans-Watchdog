@@ -16,7 +16,7 @@ Der Wachhund läuft lautlos im System-Tray und schlägt an, wenn sich in seinem 
 | Sensor | Technik | Meldet |
 |---|---|---|
 | **Revier- & Autostart-Wächter** | `RegNotifyChangeKeyValue` auf `HKCU\…\Run`, `HKLM\…\Run` (64 + 32 Bit), `ReadDirectoryChangesW` auf die Autostart-Ordner | Neue oder geänderte Autostart-Einträge sofort als **Alarm** (mit Name, Befehl, Zielpfad, Signatur) |
-| ↳ weitere Verstecke | `RunOnce`, Aufgabenplanung, Dienste/Treiber, Vergleich einmal pro Minute | Neues und Geändertes (unsigniert = **Alarm**) |
+| ↳ weitere Verstecke | `RunOnce`, Aufgabenplanung, Dienste/Treiber, gekaperte Programmstarts (IFEO), WMI-Ereignisse, Vergleich einmal pro Minute | Neues und Geändertes (unsigniert = **Alarm**) |
 | **Prozess- & Signatur-Spürhund** | `CreateToolhelp32Snapshot` im 500-ms-Takt mit PID-Diffing, `WinVerifyTrust` (eingebettete und Katalog-Signaturen) | Unsignierte Programme (**Warnung**), Starts aus `\Temp\`, `\Downloads\`, `\AppData\Roaming\` (**Alarm**, wenn unsigniert) |
 | **Netzwerk-Wächter** | `GetExtendedTcpTable` (IPv4 + IPv6) | Alle Programme mit ausgehenden Internetverbindungen; unsignierte werden hervorgehoben |
 
@@ -28,6 +28,7 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 
 - **Fernzugriff:** AnyDesk, TeamViewer, Windows-Remotehilfe, RustDesk, Parsec, VNC u. a. sowie Remotedesktop-Sitzungen. Erkannt wird am Dateinamen, umbenannte Programme rutschen durch.
 - **Windows-Schutz:** abgeschalteter Defender-Echtzeitschutz oder Firewall. Neue Defender-Ausnahmen nur, wenn Windows sie ohne Administratorrechte lesen lässt (meist nicht).
+- **Fernzugang:** Remotedesktop wird eingeschaltet oder eine neue Netzwerkfreigabe taucht auf.
 - **Konten und Zertifikate:** neue Benutzer, neue Administratoren, neue Stammzertifikate.
 - **Bewachter Knochen** (standardmäßig aus): vier Köderdateien in `Dokumente\_Wachhund-Knochen`. Ein Warnzeichen gegen Verschlüsselungstrojaner, kein Schutz davor.
 - **Spielmodus:** bei Vollbild nur Alarme, der Rest folgt danach.
@@ -104,7 +105,7 @@ Gelinkt werden ausschließlich Windows-Systembibliotheken: `advapi32`, `iphlpapi
 src\main.cpp               Einstiegspunkt, Einzelinstanz, GDI+/COM
 src\WatchdogEngine.*       die drei Sensoren, Signaturprüfung, Prozess beenden
 src\Wachposten.*           Fernzugriff, Windows-Schutz, Konten, Zertifikate, Knochen
-src\Verstecke.*            weitere Autostart-Verstecke: RunOnce, Aufgaben, Dienste
+src\Verstecke.*            weitere Autostart-Verstecke: RunOnce, Aufgaben, Dienste, IFEO, WMI, Fernzugang
 src\Herkunft.*             wer einen Prozess gestartet hat und warum
 src\Geraete.*              Mikrofon- und Kamerazugriffe
 src\Schnueffler.*          Datei beschnuppern: Signatur, Herkunft, Tarnungen

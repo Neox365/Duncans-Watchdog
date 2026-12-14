@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DuncansWatchdog VERSION 0.3.9 LANGUAGES CXX RC)
+project(DuncansWatchdog VERSION 0.4.0 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "Duncan's Watchdog wird mit MSVC (Visual Studio) gebaut.")
@@ -90,7 +90,7 @@ target_compile_options(DuncansWatchdog PRIVATE /W4 /utf-8 /permissive- /Zc:__cpl
 
 # Nur Standard-Windows-Bibliotheken.
 target_link_libraries(DuncansWatchdog PRIVATE
-    advapi32 iphlpapi wintrust crypt32 gdiplus shell32 ole32 user32 gdi32 dwmapi ws2_32 shlwapi taskschd oleaut32 bcrypt winhttp version netapi32
+    advapi32 iphlpapi wintrust crypt32 gdiplus shell32 ole32 user32 gdi32 dwmapi ws2_32 shlwapi taskschd oleaut32 bcrypt winhttp version netapi32 wbemuuid
 )
 target_include_directories(DuncansWatchdog PRIVATE "${CMAKE_BINARY_DIR}/generiert")
 

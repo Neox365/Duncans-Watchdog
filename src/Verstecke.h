@@ -13,7 +13,8 @@ struct VersteckEintrag {
 };
 using VersteckStand = std::map<std::wstring, VersteckEintrag>;
 
-enum class Versteck { RunOnce, Aufgaben, Dienste, Netzeinstellungen, Erweiterungen, Geraete, Konten, Zertifikate, Schutz };
+enum class Versteck { RunOnce, Aufgaben, Dienste, Netzeinstellungen, Erweiterungen, Geraete, Konten, Zertifikate, Schutz,
+                       Fernzugang, Programmstarts, Wmi };
 
 // std::nullopt = konnte nicht gelesen werden (dann nicht vergleichen)
 std::optional<VersteckStand> VersteckLesen(Versteck v); // Aufrufer-Thread braucht COM

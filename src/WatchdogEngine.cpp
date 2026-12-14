@@ -736,6 +736,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             {Versteck::Konten, L"konten", L"Konto"},
             {Versteck::Zertifikate, L"zertifikate", L"Stammzertifikat"},
             {Versteck::Schutz, L"schutz", L"Windows-Schutz"},
+            {Versteck::Fernzugang, L"fernzugang", L"Fernzugang"},
+            {Versteck::Programmstarts, L"programmstarts", L"gekaperter Programmstart"},
+            {Versteck::Wmi, L"wmi", L"WMI-Autostart"},
         };
         bool speichern = false;
         for (const auto& art : arten) {
@@ -770,7 +773,9 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 Ereignis e;
                 e.kategorie = Kategorie::Autostart;
                 e.pfad = eintrag.ziel;
-                if (art.art == Versteck::RunOnce || art.art == Versteck::Aufgaben || art.art == Versteck::Dienste) e.signatur = SignaturPruefen(eintrag.ziel);
+                const bool startet = art.art == Versteck::RunOnce || art.art == Versteck::Aufgaben || art.art == Versteck::Dienste ||
+                                     art.art == Versteck::Programmstarts || art.art == Versteck::Wmi;
+                if (startet && !eintrag.ziel.empty()) e.signatur = SignaturPruefen(eintrag.ziel);
                 const bool signiert = e.signatur.IstSigniert();
                 // Signierte Änderungen sind meist Updates; Neues ohne Signatur ist ein Alarm
                 e.schwere = vorher ? (signiert ? Schwere::Info : Schwere::Alarm)
@@ -802,6 +807,18 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                     e.schwere = Schwere::Warnung;
                     e.titel = L"Neues Stammzertifikat: " + name;
                     e.detail = L"Damit lässt sich verschlüsselter Verkehr mitlesen. Virenscanner und Firmen-Programme tun das auch.";
+                }
+                // Beides ist im Alltag sehr selten: auch mit signiertem Ziel (z. B. cmd.exe) ein Alarm
+                if (art.art == Versteck::Programmstarts || art.art == Versteck::Wmi) e.schwere = Schwere::Alarm;
+                if (art.art == Versteck::Fernzugang) {
+                    if (eintrag.wert == L"aus") continue; // Remotedesktop abgeschaltet ist harmlos
+                    const bool rdp = name == L"Remotedesktop";
+                    e.kategorie = Kategorie::System;
+                    e.schwere = rdp ? Schwere::Alarm : Schwere::Warnung;
+                    e.titel = rdp ? std::wstring(L"Remotedesktop wurde eingeschaltet")
+                                  : std::wstring(vorher ? L"Netzwerkfreigabe geändert: " : L"Neue Netzwerkfreigabe: ") + name.substr(9);
+                    e.detail = rdp ? std::wstring(L"Andere können sich jetzt an diesem PC anmelden. Ausschalten unter Einstellungen → System → Remotedesktop.")
+                                   : L"Freigegebener Ordner: " + eintrag.wert;
                 }
                 Melden(std::move(e));
             }

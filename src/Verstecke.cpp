@@ -5,6 +5,7 @@
 #include "Wachposten.h"
 
 #include <taskschd.h>
+#include <wbemidl.h>
 #include <oleauto.h>
 
 #include <vector>
@@ -274,6 +275,107 @@ std::optional<VersteckStand> AufgabenLesen() {
     return r;
 }
 
+// Remotedesktop-Schalter und Netzwerkfreigaben
+std::optional<VersteckStand> FernzugangLesen() {
+    VersteckStand r;
+    DWORD gesperrt = 1, g = sizeof(gesperrt);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections",
+                     RRF_RT_REG_DWORD, nullptr, &gesperrt, &g) != ERROR_SUCCESS)
+        return std::nullopt;
+    r[L"Remotedesktop"] = {gesperrt ? L"aus" : L"an", L""};
+
+    HKEY h = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Shares", 0, KEY_READ, &h) !=
+        ERROR_SUCCESS)
+        return r;
+    for (DWORD i = 0; i < 500; ++i) {
+        wchar_t name[512];
+        DWORD n = static_cast<DWORD>(std::size(name));
+        wchar_t daten[4096] = {};
+        DWORD groesse = sizeof(daten) - 2 * sizeof(wchar_t), typ = 0;
+        const LSTATUS s = RegEnumValueW(h, i, name, &n, nullptr, &typ, reinterpret_cast<BYTE*>(daten), &groesse);
+        if (s == ERROR_NO_MORE_ITEMS) break;
+        if (s != ERROR_SUCCESS || typ != REG_MULTI_SZ) continue;
+        std::wstring ordner;
+        for (const wchar_t* z = daten; *z; z += wcslen(z) + 1)
+            if (BeginntMit(z, L"Path=")) ordner = z + 5;
+        r[L"Freigabe " + std::wstring(name)] = {ordner, L""};
+    }
+    RegCloseKey(h);
+    return r;
+}
+
+// Image File Execution Options: ein „Debugger“ startet anstelle des aufgerufenen Programms
+void KaperungenLesen(VersteckStand& r, const wchar_t* basis, const wchar_t* wertName, REGSAM ansicht, const wchar_t* zusatz) {
+    HKEY h = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, basis, 0, KEY_READ | ansicht, &h) != ERROR_SUCCESS) return;
+    for (DWORD i = 0;; ++i) {
+        wchar_t name[512];
+        DWORD n = static_cast<DWORD>(std::size(name));
+        const LSTATUS s = RegEnumKeyExW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr);
+        if (s == ERROR_NO_MORE_ITEMS) break;
+        if (s != ERROR_SUCCESS) continue;
+        const std::wstring befehl = RegText(h, name, wertName);
+        if (!befehl.empty()) r[std::wstring(name) + zusatz] = {befehl, ProgrammAusBefehl(befehl)};
+    }
+    RegCloseKey(h);
+}
+
+std::optional<VersteckStand> ProgrammstartsLesen() {
+    const wchar_t* ifeo = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options";
+    const wchar_t* ende = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit";
+    VersteckStand r;
+    KaperungenLesen(r, ifeo, L"Debugger", KEY_WOW64_64KEY, L"");
+    KaperungenLesen(r, ifeo, L"Debugger", KEY_WOW64_32KEY, L" (32-Bit)");
+    KaperungenLesen(r, ende, L"MonitorProcess", KEY_WOW64_64KEY, L" (beim Beenden)");
+    return r;
+}
+
+std::wstring WmiText(IWbemClassObject* objekt, const wchar_t* feld) {
+    VARIANT v;
+    VariantInit(&v);
+    std::wstring r;
+    if (SUCCEEDED(objekt->Get(feld, 0, &v, nullptr, nullptr)) && v.vt == VT_BSTR && v.bstrVal) r = v.bstrVal;
+    VariantClear(&v);
+    return r;
+}
+
+// WMI-Ereignisverbraucher in root\subscription: startet Programme, ohne irgendwo im Autostart zu stehen
+std::optional<VersteckStand> WmiLesen() {
+    Com<IWbemLocator> sucher;
+    if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                reinterpret_cast<void**>(&sucher.p))))
+        return std::nullopt;
+    Com<IWbemServices> dienst;
+    if (FAILED(sucher->ConnectServer(Bstr(L"ROOT\\subscription").b, nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
+                                     nullptr, nullptr, &dienst.p)))
+        return std::nullopt;
+    if (FAILED(CoSetProxyBlanket(dienst.p, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                                 RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE)))
+        return std::nullopt;
+    Com<IEnumWbemClassObject> liste;
+    if (FAILED(dienst->CreateInstanceEnum(Bstr(L"__EventConsumer").b, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                                          nullptr, &liste.p)))
+        return std::nullopt;
+    VersteckStand r;
+    for (;;) {
+        Com<IWbemClassObject> objekt;
+        ULONG anzahl = 0;
+        const HRESULT hr = liste->Next(5000, 1, &objekt.p, &anzahl);
+        if (hr == WBEM_S_FALSE) break;
+        if (hr != WBEM_S_NO_ERROR || !anzahl) return std::nullopt; // unvollständig: lieber nicht vergleichen
+        const std::wstring klasse = WmiText(objekt.p, L"__CLASS");
+        std::wstring befehl = WmiText(objekt.p, L"CommandLineTemplate");
+        const std::wstring programm = WmiText(objekt.p, L"ExecutablePath");
+        if (befehl.empty()) befehl = programm;
+        if (befehl.empty()) befehl = WmiText(objekt.p, L"ScriptFileName");
+        const std::wstring ziel = befehl.empty() ? std::wstring() : ProgrammAusBefehl(programm.empty() ? befehl : L"\"" + programm + L"\"");
+        if (befehl.empty()) befehl = WmiText(objekt.p, L"ScriptText");
+        r[klasse + L" „" + WmiText(objekt.p, L"Name") + L"“"] = {befehl.empty() ? klasse : befehl, ziel};
+    }
+    return r;
+}
+
 } // namespace
 
 std::wstring ProgrammAusBefehl(const std::wstring& befehl) {
@@ -303,6 +405,9 @@ std::optional<VersteckStand> VersteckLesen(Versteck v) {
     case Versteck::Konten: return KontenLesen();
     case Versteck::Zertifikate: return ZertifikateLesen();
     case Versteck::Schutz: return SchutzLesen();
+    case Versteck::Fernzugang: return FernzugangLesen();
+    case Versteck::Programmstarts: return ProgrammstartsLesen();
+    case Versteck::Wmi: return WmiLesen();
     default: {
         VersteckStand r;
         RunOnceLesen(r, HKEY_CURRENT_USER, 0, L"HKCU: ");
