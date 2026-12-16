@@ -611,7 +611,8 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     y += S(28);
     Text(g, L"Rudel-Whitelist", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
     float kr = Knopf(g, x0 + b, y, L"Programm hinzufügen", Sekundaer, Aktion::ProgrammHinzufuegen) - S(8);
-    Knopf(g, kr, y, L"Ordner hinzufügen", Primaer, Aktion::OrdnerHinzufuegen);
+    kr = Knopf(g, kr, y, L"Ordner hinzufügen", Primaer, Aktion::OrdnerHinzufuegen) - S(8);
+    Knopf(g, kr, y, L"Aufräumen", Sekundaer, Aktion::WhitelistAufraeumen);
     y += S(36);
     Text(g, L"Programme in diesen Ordnern und diese Programme lässt der Wachhund stillschweigend passieren. "
             L"Windows-Systempfade sind immer vertraut.",
@@ -634,8 +635,9 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
             float zy = y + zh * static_cast<float>(i);
             if (i > 0) g.DrawLine(&trenner, x0 + S(20), zy, x0 + b - S(20), zy);
             float ax = x0 + S(20);
-            float ab = Abzeichen(g, ax, zy + (zh - S(22)) / 2, istOrdner ? L"Ordner" : L"Programm",
-                                 istOrdner ? farbe::Akzent : farbe::Sicher);
+            const bool riskant = istOrdner && OrdnerRiskant(pfad);
+            float ab = Abzeichen(g, ax, zy + (zh - S(22)) / 2, riskant ? L"Riskant" : istOrdner ? L"Ordner" : L"Programm",
+                                 riskant ? farbe::Warnung : istOrdner ? farbe::Akzent : farbe::Sicher);
             float kl = Knopf(g, x0 + b - S(20), zy + (zh - S(28)) / 2, L"Entfernen", Gefahr, Aktion::WhitelistEntfernen, 0, 0, pfad);
             float tx = ax + std::max(ab, S(84)) + S(12);
             Text(g, pfad, m_schrift.normalText.get(), farbe::Text, RectF(tx, zy, kl - S(12) - tx, zh), true);

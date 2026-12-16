@@ -41,7 +41,7 @@ private:
     enum class Aktion {
         Keine, Tab, PauseUmschalten, Leeren,
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
-        OrdnerVertrauen, FilterSetzen, SucheLeeren,
+        OrdnerVertrauen, WhitelistAufraeumen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
         DetailsZeigen, DetailsSchliessen, ShaKopieren, VirusTotal, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen, DateiWaehlen, SchnueffelnSchliessen,
@@ -142,6 +142,8 @@ private:
     HundZustand ZustandBerechnen() const;
     void PauseSetzen(bool pausiert);
     void VertrauenHinzufuegen(const std::wstring& pfad);
+    void DateiVertrauen(const std::wstring& pfad);
+    void WhitelistAufraeumen();
     void OrdnerVertrauen(const std::wstring& ordner);
     void ProzessBeendenFragen(DWORD pid, const std::wstring& pfad);
     void Zeigen(int tab = -1);

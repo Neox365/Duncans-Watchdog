@@ -28,6 +28,7 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 
 - **Fernzugriff:** AnyDesk, TeamViewer, Windows-Remotehilfe, RustDesk, Parsec, VNC u. a. sowie Remotedesktop-Sitzungen. Erkannt wird am Dateinamen, umbenannte Programme rutschen durch.
 - **Windows-Schutz:** abgeschalteter Defender-Echtzeitschutz oder Firewall. Neue Defender-Ausnahmen nur, wenn Windows sie ohne Administratorrechte lesen lässt (meist nicht).
+- **Whitelist pflegen:** „Aufräumen“ entfernt Einträge, die es nicht mehr gibt; unsichere vertraute Ordner sind als „Riskant“ markiert.
 - **Fernzugang:** Remotedesktop wird eingeschaltet oder eine neue Netzwerkfreigabe taucht auf.
 - **Konten und Zertifikate:** neue Benutzer, neue Administratoren, neue Stammzertifikate.
 - **Bewachter Knochen** (standardmäßig aus): vier Köderdateien in `Dokumente\_Wachhund-Knochen`. Ein Warnzeichen gegen Verschlüsselungstrojaner, kein Schutz davor.

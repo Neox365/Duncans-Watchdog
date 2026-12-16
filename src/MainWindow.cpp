@@ -509,7 +509,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
         ImExplorerZeigen(b.text);
         break;
     case Aktion::Vertrauen:
-        VertrauenHinzufuegen(b.text);
+        DateiVertrauen(b.text);
         break;
     case Aktion::NameBearbeiten:
         m_nameBearbeiten = !m_nameBearbeiten;
@@ -693,6 +693,9 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::GassiSchliessen:
         m_gassi = false;
         break;
+    case Aktion::WhitelistAufraeumen:
+        WhitelistAufraeumen();
+        break;
     case Aktion::OrdnerHinzufuegen: {
         std::wstring o = DialogAuswahl(m_hwnd, true);
         if (!o.empty() && m_whitelist.OrdnerHinzufuegen(o)) VertrauenHinzufuegen({});
@@ -735,10 +738,59 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
 void MainWindow::OrdnerVertrauen(const std::wstring& ordner) {
     const std::wstring o = ordner; // Kopie: während der Rückfrage kann sich die Liste ändern
     std::wstring frage = L"Soll allen Programmen in diesem Ordner (samt Unterordnern) vertraut werden?\n\n" + o +
-                         L"\n\nDu kannst das unter „Sensoren & Whitelist“ wieder entfernen.";
+                         L"\n\nDu kannst das unter „Einstellungen“ wieder entfernen.";
+    if (OrdnerRiskant(o))
+        frage += L"\n\nAchtung: In diesen Ordner kann jedes Programm etwas ablegen, das dann ungeprüft durchgeht.";
     if (MessageBoxW(m_hwnd, frage.c_str(), L"Ordner vertrauen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
     m_whitelist.OrdnerHinzufuegen(o);
     VertrauenHinzufuegen({});
+    MessageBoxW(m_hwnd, (L"Eingetragen. Diesem Ordner wird jetzt vertraut:\n\n" + o).c_str(), L"Ordner vertrauen",
+                MB_ICONINFORMATION);
+}
+
+void MainWindow::DateiVertrauen(const std::wstring& pfad) {
+    const std::wstring p = pfad; // Kopie: während der Rückfrage kann sich die Liste ändern
+    const bool geaendert = m_whitelist.IstVeraendert(p);
+    VertrauenHinzufuegen(p);
+    const std::wstring o = OrdnerVon(p);
+    if (!geaendert || OrdnerRiskant(o)) return;
+    // Wer ein verändertes Programm erneut bestätigt, baut oder aktualisiert es vermutlich öfter
+    const std::wstring frage = L"„" + DateiName(p) + L"“ ist wieder vertraut – bis zur nächsten Änderung.\n\n"
+                               L"Aktualisierst du das Programm öfter? Dann kann der Wachhund dem ganzen Ordner vertrauen und bleibt "
+                               L"auch nach Updates still:\n\n" + o;
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Ordner vertrauen?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    m_whitelist.OrdnerHinzufuegen(o);
+    VertrauenHinzufuegen({});
+    MessageBoxW(m_hwnd, (L"Eingetragen. Diesem Ordner wird jetzt vertraut:\n\n" + o).c_str(), L"Ordner vertrauen",
+                MB_ICONINFORMATION);
+}
+
+void MainWindow::WhitelistAufraeumen() {
+    std::vector<std::wstring> tot;
+    size_t riskant = 0;
+    for (const auto& o : m_whitelist.Ordner()) {
+        if (EintragTot(o)) tot.push_back(o);
+        else if (OrdnerRiskant(o)) ++riskant;
+    }
+    for (const auto& p : m_whitelist.Programme())
+        if (EintragTot(p)) tot.push_back(p);
+
+    const std::wstring hinweis =
+        riskant ? L"\n\nAls „Riskant“ markierte Ordner in der Liste: " + std::to_wstring(riskant) +
+                      L". Die entfernt er nicht selbst – prüfe, ob du sie wirklich brauchst."
+                : std::wstring();
+    if (tot.empty()) {
+        MessageBoxW(m_hwnd, (L"Alle Einträge zeigen auf vorhandene Dateien und Ordner." + hinweis).c_str(), L"Aufräumen",
+                    MB_ICONINFORMATION);
+        return;
+    }
+    std::wstring frage = L"Einträge, die es nicht mehr gibt: " + std::to_wstring(tot.size()) + L"\n";
+    for (size_t i = 0; i < tot.size() && i < 10; ++i) frage += L"\n" + tot[i];
+    if (tot.size() > 10) frage += L"\n… und " + std::to_wstring(tot.size() - 10) + L" weitere";
+    frage += L"\n\nAus der Whitelist entfernen? Es werden keine Dateien gelöscht." + hinweis;
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Aufräumen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    for (const auto& eintrag : tot) m_whitelist.Entfernen(eintrag);
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void MainWindow::ProzessBeendenFragen(DWORD pid, const std::wstring& pfad) {

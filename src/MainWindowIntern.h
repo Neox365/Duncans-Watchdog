@@ -170,6 +170,23 @@ inline bool OrdnerZuBreit(const std::wstring& ordner) {
     return std::find(breit.begin(), breit.end(), o) != breit.end();
 }
 
+// Vertraute Ordner, in die jedes Programm ohne Adminrechte etwas ablegen kann
+inline bool OrdnerRiskant(const std::wstring& ordner) {
+    if (OrdnerZuBreit(ordner)) return true;
+    wchar_t roaming[MAX_PATH] = {};
+    ExpandEnvironmentStringsW(L"%APPDATA%\\", roaming, MAX_PATH);
+    return BeginntMit(Klein(ordner) + L"\\", Klein(roaming));
+}
+
+// Sicher nicht mehr vorhanden? Wechsel- und Netzlaufwerke zählen nicht, die sind vielleicht nur abgesteckt.
+inline bool EintragTot(const std::wstring& pfad) {
+    if (pfad.size() < 3 || pfad[1] != L':') return false;
+    if (GetDriveTypeW((pfad.substr(0, 2) + L"\\").c_str()) != DRIVE_FIXED) return false;
+    if (GetFileAttributesW(pfad.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+    const DWORD fehler = GetLastError();
+    return fehler == ERROR_FILE_NOT_FOUND || fehler == ERROR_PATH_NOT_FOUND;
+}
+
 inline std::wstring Zeitstempel(const SYSTEMTIME& t) {
     SYSTEMTIME heute;
     GetLocalTime(&heute);
