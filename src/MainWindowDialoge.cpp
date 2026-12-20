@@ -10,7 +10,15 @@ namespace wd {
 
 using namespace intern;
 
+void MainWindow::HundBilderLeeren() {
+    for (auto& b : m_hundBilder)
+        if (b.bild) DeleteObject(b.bild);
+    m_hundBilder.clear();
+    m_hundBildNaechstes = 0;
+}
+
 void MainWindow::HintergrundMerken(HDC quelle) {
+    HundBilderLeeren(); // enthalten den alten Hintergrund
     const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
     if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
     HDC fenster = GetDC(m_hwnd);
@@ -26,6 +34,7 @@ void MainWindow::HintergrundMerken(HDC quelle) {
 void MainWindow::HundTimerStoppen() {
     if (m_hundTakt) KillTimer(m_hwnd, intern::kTimerHund);
     m_hundTakt = 0;
+    HundBilderLeeren();
 }
 
 HundPose MainWindow::AktuellerBiss() const {
@@ -107,12 +116,29 @@ void MainWindow::HundTimerStellen() {
 void MainWindow::HundAnimieren() {
     // Nur wenn der Hund wirklich zu sehen ist und sich etwas ändert
     if (m_tab != 0 || !m_hundHintergrund || IsRectEmpty(&m_hundRect) || !IsWindowVisible(m_hwnd) || IsIconic(m_hwnd)) return;
-    const HundPose pose = PoseBerechnen(m_zustand, GetTickCount64());
+    HundPose pose = PoseBerechnen(m_zustand, GetTickCount64());
+    // Auf Stufen runden, damit sich Bilder wiederholen (für das Auge kein Unterschied)
+    auto stufe = [](float v, float n) { return v < 0 ? v : std::round(v * n) / n; };
+    pose.maul = stufe(pose.maul, 12);
+    pose.ruck = stufe(pose.ruck, 12);
+    pose.welle = stufe(pose.welle, 20);
+    pose.ohr = stufe(pose.ohr, 6);
+    pose.traum = stufe(pose.traum, 8);
     if (pose == m_pose) return;
     m_pose = pose;
 
     const int b = m_hundRect.right - m_hundRect.left, h = m_hundRect.bottom - m_hundRect.top;
     HDC fenster = GetDC(m_hwnd);
+    for (const auto& eintrag : m_hundBilder) {
+        if (!(eintrag.pose == pose)) continue;
+        HDC kopie = CreateCompatibleDC(fenster);
+        HGDIOBJ altKopie = SelectObject(kopie, eintrag.bild);
+        BitBlt(fenster, m_hundRect.left, m_hundRect.top, b, h, kopie, 0, 0, SRCCOPY);
+        SelectObject(kopie, altKopie);
+        DeleteDC(kopie);
+        ReleaseDC(m_hwnd, fenster);
+        return;
+    }
     HDC mem = CreateCompatibleDC(fenster);
     HDC hg = CreateCompatibleDC(fenster);
     HBITMAP bild = CreateCompatibleBitmap(fenster, b, h);
@@ -126,7 +152,14 @@ void MainWindow::HundAnimieren() {
     BitBlt(fenster, m_hundRect.left, m_hundRect.top, b, h, mem, 0, 0, SRCCOPY);
     SelectObject(mem, altMem);
     SelectObject(hg, altHg);
-    DeleteObject(bild);
+    constexpr size_t kMaxBilder = 96;
+    if (m_hundBilder.size() < kMaxBilder) {
+        m_hundBilder.push_back({pose, bild});
+    } else { // voll: das älteste Bild ersetzen
+        HundBild& platz = m_hundBilder[m_hundBildNaechstes++ % kMaxBilder];
+        DeleteObject(platz.bild);
+        platz = {pose, bild};
+    }
     DeleteDC(mem);
     DeleteDC(hg);
     ReleaseDC(m_hwnd, fenster);

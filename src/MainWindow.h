@@ -161,6 +161,13 @@ private:
     ULONGLONG m_bissStart = 0;    // 0 = kein Biss
     HundZustand m_bissZustand = HundZustand::Wachsam;
     HundPose AktuellerBiss() const;
+    // Die Bilder des Zitterns wiederholen sich: einmal gezeichnet, danach nur noch kopiert (spart ~6 % eines Kerns)
+    struct HundBild { HundPose pose; HBITMAP bild = nullptr; };
+    std::vector<HundBild> m_hundBilder;
+    size_t m_hundBildNaechstes = 0;
+    void HundBilderLeeren();
+    uint64_t m_anzeigeStand = 0;  // was beim letzten Neuzeichnen im Sekundentakt zu sehen war
+    uint64_t AnzeigeStand() const;
     void HundTimerStellen();      // Animations-Timer starten, takten oder ganz stoppen
     void HundTimerStoppen();
     UINT m_hundTakt = 0;          // 0 = Timer aus

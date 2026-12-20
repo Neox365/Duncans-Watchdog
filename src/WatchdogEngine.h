@@ -129,6 +129,7 @@ public:
     std::vector<Ereignis> NeueEreignisseHolen();
 
     std::vector<StartEintrag> StartProtokoll() const; // neueste zuerst
+    uint64_t StartZaehler() const { return m_startZaehler.load(); } // wächst mit jedem Start
 
     // Aktuelle Liste der Programme mit Internetverbindungen.
     std::vector<NetzProzess> NetzwerkSchnappschuss() const;
@@ -182,6 +183,7 @@ private:
     HerkunftErmittler m_herkunft; // nur im Prozess-Thread
     mutable std::mutex m_startMutex;
     std::deque<StartEintrag> m_starts;
+    std::atomic<uint64_t> m_startZaehler{0};
     bool VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kategorie k);
     void NetzwerkScannen(bool melden);
 

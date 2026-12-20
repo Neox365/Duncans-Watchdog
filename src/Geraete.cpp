@@ -2,7 +2,10 @@
 #include "Geraete.h"
 #include "Common.h"
 
-#include <tlhelp32.h>
+#include "Prozessliste.h"
+
+#include <mutex>
+#include <unordered_set>
 
 #include <algorithm>
 
@@ -13,15 +16,20 @@ namespace {
 // Läuft gerade ein Prozess mit diesem Dateinamen? Windows vergisst bei Abstürzen und
 // Deinstallationen manchmal das "Stopp" – solche Karteileichen dürfen nicht als aktiv gelten.
 bool Laeuft(const std::wstring& datei) {
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return true;
-    bool gefunden = false;
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    for (BOOL ok = Process32FirstW(snap, &pe); ok && !gefunden; ok = Process32NextW(snap, &pe))
-        gefunden = _wcsicmp(pe.szExeFile, datei.c_str()) == 0;
-    CloseHandle(snap);
-    return gefunden;
+    // Die Liste höchstens alle 1,5 s neu holen: GeraetInBenutzung wird sekündlich aus mehreren Threads gerufen
+    static std::mutex sperre;
+    static std::unordered_set<std::wstring> namen;
+    static std::vector<BYTE> puffer;
+    static ULONGLONG stand = 0;
+    std::lock_guard lock(sperre);
+    if (!stand || GetTickCount64() - stand > 1500) {
+        ProzessKarte karte;
+        if (!ProzesseLesen(puffer, karte)) return true; // im Zweifel als aktiv behandeln
+        namen.clear();
+        for (const auto& [pid, info] : karte) namen.insert(Klein(info.first));
+        stand = GetTickCount64();
+    }
+    return namen.count(Klein(datei)) != 0;
 }
 
 void Durchsuchen(const std::wstring& schluessel, bool nichtVerpackt, std::vector<GeraetNutzer>& r) {

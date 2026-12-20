@@ -19,6 +19,7 @@ MainWindow::MainWindow(HINSTANCE instanz, WhitelistManager& whitelist, WatchdogE
 MainWindow::~MainWindow() {
     if (m_nid.hWnd) Shell_NotifyIconW(NIM_DELETE, &m_nid);
     IconsFreigeben();
+    HundBilderLeeren();
     if (m_hundHintergrund) DeleteObject(m_hundHintergrund);
     if (m_taskleiste) m_taskleiste->Release();
 }
@@ -379,8 +380,15 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
                 if (apps.size() > 1) m_geraete += L" +" + std::to_wstring(apps.size() - 1);
             }
         }
-        if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd))
-            InvalidateRect(m_hwnd, nullptr, FALSE); // Zeitangaben und "Prozess beenden"-Knöpfe aktuell halten
+        if (wp == kTimerSekunde && IsWindowVisible(m_hwnd) && !IsIconic(m_hwnd)) {
+            // Nur neu zeichnen, wenn sich etwas Sichtbares geändert haben kann. Ein volles Neuzeichnen
+            // kostet rund 25 ms; jede Sekunde ohne Grund waren das Dauerlast.
+            const uint64_t stand = AnzeigeStand();
+            if (stand != m_anzeigeStand) {
+                m_anzeigeStand = stand;
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+            }
+        }
         return 0;
 
     case WM_CLOSE:
@@ -1064,6 +1072,21 @@ void MainWindow::VerlaufSpeichern() const {
     }
     if (!json::DateiSchreiben(DatenOrdner() + L"\\verlauf.json", liste))
         log::Fehler(L"verlauf.json konnte nicht gespeichert werden.");
+}
+
+uint64_t MainWindow::AnzeigeStand() const {
+    uint64_t h = 1469598103934665603ULL;
+    auto mischen = [&](uint64_t v) { h = (h ^ v) * 1099511628211ULL; };
+    for (const wchar_t c : m_geraete) mischen(c);               // "Mikrofon: x.exe"
+    if (m_tab == 4) mischen(m_engine.StartZaehler());           // neue Zeilen im Startprotokoll
+    if (m_tab == 0) {                                           // "Prozess beenden" nur solange der Prozess läuft
+        size_t n = 0;
+        for (const auto& e : m_ereignisse) {
+            if (++n > 80) break;
+            if (e.pid && e.kategorie != Kategorie::Autostart) mischen(m_engine.ProzessLaeuft(e.pid) ? e.pid : 0);
+        }
+    }
+    return h;
 }
 
 HundZustand MainWindow::ZustandBerechnen() const {

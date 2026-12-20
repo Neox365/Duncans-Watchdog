@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "Geraete.h"
 #include "Json.h"
+#include "Prozessliste.h"
 #include "Log.h"
 #include "Verstecke.h"
 #include "Wachposten.h"
@@ -608,6 +609,7 @@ std::vector<AutostartEintrag> WatchdogEngine::AutostartListe() {
 }
 
 void WatchdogEngine::AutostartSchleife(std::stop_token st) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // soll nie ein Spiel oder Programm ausbremsen
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     RunSchluessel schluessel[] = {
@@ -893,7 +895,25 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
 // ===========================================================================
 // 2) Prozess- & Signatur-Spürhund
 // ===========================================================================
+namespace {
+
+
+bool ProzesseLesenAlt(ProzessKarte& ziel) { // Ausweichlösung, falls die schnelle Abfrage nicht klappt
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        ziel.emplace(pe.th32ProcessID, std::make_pair(std::wstring(pe.szExeFile), pe.th32ParentProcessID));
+    CloseHandle(snap);
+    return true;
+}
+
+} // namespace
+
 void WatchdogEngine::ProzessSchleife(std::stop_token st) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // soll nie ein Spiel oder Programm ausbremsen
+    std::vector<BYTE> lesePuffer;
     std::unordered_map<DWORD, std::pair<std::wstring, DWORD>> vorher; // PID -> exe-Name, Eltern-PID
     // Vertraute Programme, die sich seit dem letzten Mal verändert haben
     if (SensorLaeuft(Sensor::Prozess))
@@ -905,15 +925,12 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
     while (!st.stop_requested()) {
         if (WaitForSingleObject(m_stopEvent, 500) == WAIT_OBJECT_0) break;
 
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE) continue;
-        std::unordered_map<DWORD, std::pair<std::wstring, DWORD>> jetzt;
+        ProzessKarte jetzt;
         jetzt.reserve(vorher.size() + 16);
-        PROCESSENTRY32W pe{};
-        pe.dwSize = sizeof(pe);
-        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-            jetzt.emplace(pe.th32ProcessID, std::make_pair(std::wstring(pe.szExeFile), pe.th32ParentProcessID));
-        CloseHandle(snap);
+        if (!ProzesseLesen(lesePuffer, jetzt)) {
+            jetzt.clear();
+            if (!ProzesseLesenAlt(jetzt)) continue;
+        }
         for (const auto& [pid, info] : jetzt) m_herkunft.Merken(pid, info.first, info.second);
 
         {
@@ -1136,6 +1153,7 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
             if (nameKlein == k) s.konsole = true;
         std::lock_guard lock(m_startMutex);
         m_starts.push_front(std::move(s));
+        m_startZaehler.fetch_add(1);
         if (m_starts.size() > 500) m_starts.pop_back();
     }
     if (pfad.empty() || IstSystemPfad(klein)) return;
@@ -1247,6 +1265,7 @@ bool TabelleHolen(ULONG familie, std::vector<BYTE>& puffer) {
 } // namespace
 
 void WatchdogEngine::NetzwerkSchleife(std::stop_token st) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); // soll nie ein Spiel oder Programm ausbremsen
     HANDLE warten[] = {m_stopEvent, m_netzRefreshEvent};
     bool warAktiv = false;
     while (!st.stop_requested()) {
