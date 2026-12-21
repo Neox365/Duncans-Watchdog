@@ -7,7 +7,7 @@ namespace wd {
 
 namespace {
 
-const wchar_t* const kNamen[] = {L"geknurrt", L"gebellt", L"gebissen"};
+const wchar_t* const kNamen[] = {L"geknurrt", L"gebellt", L"gebissen", L"programmstarts", L"wachminuten"};
 
 std::wstring Pfad() { return DatenOrdner() + L"\\statistik.json"; }
 
@@ -58,6 +58,19 @@ void TatZaehlen(Tat tat, int anzahl) {
         neu.Setzen(tag, std::move(o));
     }
     json::DateiSchreiben(Pfad(), neu);
+}
+
+Tagesbericht Heute() {
+    Tagesbericht r;
+    const json::Wert alle = Laden();
+    if (const json::Wert* o = alle.Finde(Tag(0))) {
+        r.geknurrt = Zahl(*o, kNamen[0]);
+        r.gebellt = Zahl(*o, kNamen[1]);
+        r.gebissen = Zahl(*o, kNamen[2]);
+        r.programmstarts = Zahl(*o, kNamen[3]);
+        r.wachminuten = Zahl(*o, kNamen[4]);
+    }
+    return r;
 }
 
 Wochenbericht LetzteSiebenTage() {

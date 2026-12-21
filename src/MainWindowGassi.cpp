@@ -75,6 +75,14 @@ void MainWindow::GassiStarten() {
         } else {
             p.push_back({0, L"Knochen nicht ausgelegt (unter „Einstellungen“ möglich)."});
         }
+        size_t inOrdnung = 0;
+        for (auto& s : SicherheitPruefen()) {
+            if (s.stufe == 0) ++inOrdnung;
+            else p.push_back({s.stufe, std::move(s.text)});
+        }
+        if (inOrdnung)
+            p.push_back({0, std::to_wstring(inOrdnung) + (inOrdnung == 1 ? L" weitere Sicherheitseinstellung ist" : L" weitere Sicherheitseinstellungen sind") +
+                                L" in Ordnung."});
         if (com) CoUninitialize();
         m_gassiGeprueft = true;
     });
@@ -93,9 +101,10 @@ void MainWindow::GassiSchritt() {
         m_gassiPunkte = m_gassiThreadPunkte;
         size_t alarme = 0;
         for (const auto& e : m_ereignisse)
-            if (!e.vertraut && e.schwere == Schwere::Alarm) ++alarme;
+            if (!e.vertraut && e.schwere == Schwere::Alarm && !BeginntMit(e.titel, L"Übung:")) ++alarme;
         m_gassiPunkte.push_back(alarme ? Pruefpunkt{2, std::to_wstring(alarme) + L" offene Alarme im Log."}
                                        : Pruefpunkt{0, L"Keine offenen Alarme."});
+        std::stable_sort(m_gassiPunkte.begin(), m_gassiPunkte.end(), [](const Pruefpunkt& a, const Pruefpunkt& b) { return a.stufe > b.stufe; });
         m_gassiStart = 0;
     }
     InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -109,7 +118,10 @@ void MainWindow::GassiZeichnen(Graphics& g, float breite, float hoehe) {
     g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
 
     const float b = std::min(S(760), breite - S(60));
-    const float h = m_gassiStart ? S(270) : S(190) + S(32) * static_cast<float>(m_gassiPunkte.size());
+    // Passt nicht alles ins Fenster, bleibt der Rest als "… und N weitere" stehen
+    const size_t platz = static_cast<size_t>(std::max(3.0f, (hoehe - S(190) - S(20)) / S(32)));
+    const size_t zeilen = std::min(m_gassiPunkte.size(), platz);
+    const float h = m_gassiStart ? S(270) : S(190) + S(32) * static_cast<float>(zeilen);
     RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
     RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
     RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
@@ -149,7 +161,13 @@ void MainWindow::GassiZeichnen(Graphics& g, float breite, float hoehe) {
         Text(g, ernst ? L"Hier solltest du nachsehen." : hinweise ? L"Alles im Rahmen, ein paar Dinge zum Ansehen." : L"Das Revier ist sauber.",
              m_schrift.normalText.get(), farbe::Text, RectF(x + S(86), karte.Y + S(96), b - S(130), S(22)));
         float y = karte.Y + S(136);
+        size_t gezeichnet = 0;
         for (const auto& p : m_gassiPunkte) {
+            if (++gezeichnet == zeilen && zeilen < m_gassiPunkte.size()) {
+                Text(g, L"… und " + std::to_wstring(m_gassiPunkte.size() - zeilen + 1) + L" weitere Punkte", m_schrift.normalText.get(),
+                     farbe::TextGedimmt, RectF(x + S(28), y, b - S(76), S(26)));
+                break;
+            }
             Text(g, p.stufe == 0 ? L"✓" : p.stufe == 1 ? L"!" : L"✕", m_schrift.fett.get(),
                  p.stufe == 0 ? farbe::Sicher : p.stufe == 1 ? farbe::Warnung : farbe::Alarm, RectF(x, y, S(22), S(26)));
             Text(g, p.text, m_schrift.normalText.get(), farbe::Text, RectF(x + S(28), y, b - S(76), S(26)));

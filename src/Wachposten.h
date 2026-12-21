@@ -5,6 +5,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace wd {
 
@@ -18,6 +19,15 @@ const FernzugriffArt* Fernzugriff(const std::wstring& exeName);
 
 // "Echtzeitschutz" / "Firewall (…)" -> "an" oder "aus"; Defender-Ausnahmen nur, wenn lesbar
 VersteckStand SchutzLesen();
+
+// Ein Ergebnis des Sicherheitschecks: stufe 0 gut, 1 kurz ansehen, 2 ernst
+struct Sicherheitspunkt {
+    int stufe = 0;
+    std::wstring text;
+};
+
+// Liest wichtige Windows-Sicherheitseinstellungen (nur lesen, ändert nichts). Aufrufer-Thread braucht COM.
+std::vector<Sicherheitspunkt> SicherheitPruefen();
 
 // Lokale Benutzerkonten und Mitglieder der Administratoren-Gruppe
 std::optional<VersteckStand> KontenLesen();

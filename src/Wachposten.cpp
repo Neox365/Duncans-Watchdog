@@ -55,6 +55,10 @@ VersteckStand SchutzLesen() {
     const auto aus = RegZahl(defender + L"\\Real-Time Protection", L"DisableRealtimeMonitoring");
     r[L"Echtzeitschutz"] = {aus.value_or(0) ? L"aus" : L"an", L""};
 
+    // Ohne Benutzerkontensteuerung dürfen Programme still Adminrechte nutzen
+    const auto uac = RegZahl(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"EnableLUA");
+    if (uac) r[L"Benutzerkontensteuerung (UAC)"] = {*uac ? L"an" : L"aus", L""};
+
     const std::wstring fw = L"SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\";
     for (const auto& [profil, name] : {std::pair{L"DomainProfile", L"Firewall (Domäne)"},
                                        std::pair{L"StandardProfile", L"Firewall (privates Netz)"},
@@ -74,6 +78,89 @@ VersteckStand SchutzLesen() {
             r[L"Defender-Ausnahme: " + std::wstring(name)] = {L"ausgenommen", L""};
         }
         RegCloseKey(h);
+    }
+    return r;
+}
+
+std::vector<Sicherheitspunkt> SicherheitPruefen() {
+    std::vector<Sicherheitspunkt> r;
+    auto gut = [&](const std::wstring& t) { r.push_back({0, t}); };
+    auto hinweis = [&](int stufe, const std::wstring& t) { r.push_back({stufe, t}); };
+
+    if (const auto uac = RegZahl(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"EnableLUA"); uac && !*uac)
+        hinweis(2, L"Die Benutzerkontensteuerung (UAC) ist aus: Programme dürfen still Adminrechte nutzen.");
+    else
+        gut(L"Die Benutzerkontensteuerung (UAC) ist an.");
+
+    // Virendefinitionen von Defender: Alter in Tagen
+    {
+        FILETIME ft{};
+        DWORD n = sizeof(ft);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows Defender\\Signature Updates", L"SignaturesLastUpdated",
+                         RRF_RT_REG_BINARY | RRF_SUBKEY_WOW6464KEY, nullptr, &ft, &n) == ERROR_SUCCESS && n == sizeof(ft)) {
+            FILETIME jetzt;
+            GetSystemTimeAsFileTime(&jetzt);
+            ULARGE_INTEGER a{}, b{};
+            a.LowPart = ft.dwLowDateTime; a.HighPart = ft.dwHighDateTime;
+            b.LowPart = jetzt.dwLowDateTime; b.HighPart = jetzt.dwHighDateTime;
+            const long long tage = b.QuadPart > a.QuadPart ? static_cast<long long>((b.QuadPart - a.QuadPart) / 864000000000ULL) : 0;
+            if (tage > 7)
+                hinweis(1, L"Die Virendefinitionen von Defender sind " + std::to_wstring(tage) + L" Tage alt (bei fremdem Virenscanner normal).");
+            else
+                gut(tage == 0 ? L"Die Virendefinitionen von Defender sind von heute."
+                              : L"Die Virendefinitionen von Defender sind " + std::to_wstring(tage) + (tage == 1 ? L" Tag alt." : L" Tage alt."));
+        }
+    }
+
+    // SmartScreen (Warnung vor unbekannten Downloads)
+    {
+        const auto richtlinie = RegZahl(L"SOFTWARE\\Policies\\Microsoft\\Windows\\System", L"EnableSmartScreen");
+        wchar_t wert[32] = {};
+        DWORD n = sizeof(wert);
+        const bool explorerAus = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer", L"SmartScreenEnabled",
+                                              RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, wert, &n) == ERROR_SUCCESS &&
+                                 _wcsicmp(wert, L"Off") == 0;
+        if ((richtlinie && !*richtlinie) || explorerAus)
+            hinweis(1, L"SmartScreen ist aus: Windows warnt nicht mehr vor unbekannten Downloads.");
+        else
+            gut(L"SmartScreen ist an.");
+    }
+
+    if (const auto rdp = RegZahl(L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections"); rdp && !*rdp)
+        hinweis(1, L"Remotedesktop ist eingeschaltet: andere können sich an diesem PC anmelden.");
+    else
+        gut(L"Remotedesktop ist aus.");
+
+    if (const auto smb = RegZahl(L"SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters", L"SMB1"); smb && *smb == 1)
+        hinweis(1, L"Das veraltete SMB1 ist eingeschaltet (altes Einfallstor für Würmer).");
+
+    {
+        wchar_t wert[32] = {};
+        DWORD n = sizeof(wert);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", L"AutoAdminLogon",
+                         RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, wert, &n) == ERROR_SUCCESS && wcscmp(wert, L"1") == 0)
+            hinweis(1, L"Windows meldet sich beim Start automatisch an (ohne Passwort-Eingabe).");
+    }
+
+    if (const auto sb = RegZahl(L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", L"UEFISecureBootEnabled")) {
+        if (*sb) gut(L"Secure Boot ist an.");
+        else hinweis(1, L"Secure Boot ist aus (bei Dual-Boot mit Linux normal).");
+    }
+
+    if (const auto freigaben = VersteckLesen(Versteck::Fernzugang)) {
+        size_t n = 0;
+        for (const auto& [name, e] : *freigaben)
+            if (BeginntMit(name, L"Freigabe ")) ++n;
+        if (n) hinweis(1, std::to_wstring(n) + (n == 1 ? L" Ordner ist" : L" Ordner sind") + L" im Netzwerk freigegeben.");
+        else gut(L"Keine Ordner im Netzwerk freigegeben.");
+    }
+    if (const auto netz = VersteckLesen(Versteck::Netzeinstellungen)) {
+        size_t n = 0;
+        for (const auto& [name, e] : *netz)
+            if (BeginntMit(name, L"hosts: ")) ++n;
+        if (n) hinweis(1, L"Die hosts-Datei hat " + std::to_wstring(n) + (n == 1 ? L" eigenen Eintrag" : L" eigene Einträge") +
+                              L" (Werbeblocker tun das; sonst Umleitungen prüfen).");
+        else gut(L"Die hosts-Datei ist unverändert.");
     }
     return r;
 }

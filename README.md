@@ -34,7 +34,11 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 - **Bewachter Knochen** (standardmäßig aus): vier Köderdateien in `Dokumente\_Wachhund-Knochen`. Ein Warnzeichen gegen Verschlüsselungstrojaner, kein Schutz davor.
 - **Spielmodus:** bei Vollbild nur Alarme, der Rest folgt danach.
 - **Entwicklermodus** (standardmäßig aus): Programme, die Claude startet (von Anthropic signierte `claude.exe` in der Startkette), erscheinen nur als Info, auch nach einem Neubau. Autostart-Einträge und ungültige Signaturen melden sich weiterhin. Das lockert den Schutz: auch Schädliches, das Claude ausführt, bleibt leise.
-- **Gassi-Runde:** alles auf Knopfdruck prüfen, mit Schulnote.
+- **Rundgang und Test-Bellen:** beim ersten Öffnen erklärt ein kurzer Rundgang in vier Schritten, was der Hund tut. „Test-Bellen“ löst einen harmlosen Übungsalarm aus, damit man einmal sieht, wie ein Fund aussieht. Beides jederzeit unter „Hilfe“ und auf der Statusseite.
+- **Heute:** die Statusseite zeigt, wie lange der Hund heute auf Wache war, wie viele Programmstarts er beobachtet hat und wie oft er angeschlagen hat. Gezählt wird nur lokal in `data\statistik.json`.
+- **Windows-Sicherheit:** liest nur und ändert nichts: Benutzerkontensteuerung (UAC), Alter der Defender-Virendefinitionen, SmartScreen, Remotedesktop, SMB1, automatische Anmeldung, Secure Boot, Netzwerkfreigaben und hosts-Datei. Eine abgeschaltete UAC meldet der Hund wie einen abgeschalteten Defender.
+- **Gassi-Runde:** alles auf Knopfdruck prüfen, mit Schulnote (enthält die Windows-Sicherheit).
+- **Netzwerk:** bekannte Ports stehen in Klartext, zum Beispiel „:443 (Web, verschlüsselt)“.
 - **Datei beschnuppern:** Datei ins Fenster ziehen und Signatur, Internet-Herkunft (nur der Rechnername), SHA-256 und Tarnungen sehen. Alles lokal; kein Virenscanner.
 - **Downloads-Schnüffler:** meldet neue getarnte Dateien, Skripte und unsignierte Programme in `Downloads`, bevor du sie startest. Archive öffnet er nicht.
 

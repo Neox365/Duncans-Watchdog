@@ -10,6 +10,28 @@ namespace wd {
 
 using namespace intern;
 
+namespace {
+// Bekannte Ports in Klartext, damit „…:443“ nicht nach Geheimcode aussieht
+const wchar_t* PortDienst(uint16_t port) {
+    switch (port) {
+    case 80: return L"Web";
+    case 443: return L"Web, verschlüsselt";
+    case 8080: case 8443: return L"Web";
+    case 53: case 853: return L"Namensauflösung";
+    case 22: return L"SSH";
+    case 25: case 465: case 587: return L"Mail senden";
+    case 110: case 995: case 143: case 993: return L"Mail abrufen";
+    case 123: return L"Uhrzeit";
+    case 3389: return L"Remotedesktop";
+    case 445: case 139: return L"Dateifreigabe";
+    case 5222: case 5228: return L"Push-Dienst";
+    case 3478: case 3479: return L"Anruf/Video";
+    case 1935: return L"Streaming";
+    default: return nullptr;
+    }
+}
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Tab 1: Alarm-Log
 // ---------------------------------------------------------------------------
@@ -336,7 +358,9 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         float cy = karte.Y + S(76);
         size_t gezeigt = 0;
         for (const auto& [ziel, anzahl] : ziele) {
-            std::wstring t = anzahl > 1 ? ziel + L"  ×" + std::to_wstring(anzahl) : ziel;
+            std::wstring t = ziel;
+            if (const wchar_t* dienst = PortDienst(static_cast<uint16_t>(_wtoi(ziel.substr(ziel.rfind(L':') + 1).c_str())))) t += std::wstring(L" (") + dienst + L")";
+            if (anzahl > 1) t += L"  ×" + std::to_wstring(anzahl);
             float b = TextBreite(g, t, m_schrift.badge.get()) + S(18);
             float reserve = gezeigt + 1 < ziele.size() ? S(96) : 0;
             if (cx + b + reserve > rechts) break;

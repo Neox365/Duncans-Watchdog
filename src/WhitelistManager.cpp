@@ -90,6 +90,7 @@ void WhitelistManager::Laden() {
         e.spielmodus         = b(L"spielmodus", true);
         e.knochen            = b(L"knochen", false);
         e.entwicklermodus    = b(L"entwicklermodus", false);
+        e.rundgangGezeigt    = b(L"rundgangGezeigt", false);
         if (const json::Wert* v = s->Finde(L"hundeName")) e.hundeName = v->AlsText().substr(0, 20);
         if (const json::Wert* v = s->Finde(L"rasse")) e.rasse = static_cast<int>(v->AlsZahl());
         if (const json::Wert* v = s->Finde(L"fell")) e.fell = static_cast<int>(v->AlsZahl());
@@ -302,6 +303,7 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"spielmodus", json::Wert::Bool(m_einstellungen.spielmodus));
     s.Setzen(L"knochen", json::Wert::Bool(m_einstellungen.knochen));
     s.Setzen(L"entwicklermodus", json::Wert::Bool(m_einstellungen.entwicklermodus));
+    s.Setzen(L"rundgangGezeigt", json::Wert::Bool(m_einstellungen.rundgangGezeigt));
     s.Setzen(L"hundeName", json::Wert::Text(m_einstellungen.hundeName));
     s.Setzen(L"rasse", json::Wert::Zahl(m_einstellungen.rasse));
     s.Setzen(L"fell", json::Wert::Zahl(m_einstellungen.fell));

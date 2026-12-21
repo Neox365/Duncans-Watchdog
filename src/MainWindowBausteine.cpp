@@ -142,6 +142,7 @@ void MainWindow::Zeichnen(HDC hdc) {
         if (m_gassi) GassiZeichnen(g, fw, fh);
         if (!m_schnuefDatei.empty()) SchnueffelnZeichnen(g, fw, fh);
         if (!m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
+        if (m_rundgang) RundgangZeichnen(g, fw, fh);
     }
     BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
     SelectObject(mem, alt);

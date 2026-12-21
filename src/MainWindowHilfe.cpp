@@ -69,6 +69,16 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
         y += r.Height + S(24);
     };
 
+    {
+        RectF r(x0, y, b, S(66));
+        RundFuellen(g, r, S(12), GdiFarbe(farbe::Karte));
+        Text(g, L"Neu hier? Der Rundgang erklärt in 4 Schritten, was dein Wachhund tut.", m_schrift.normalText.get(), farbe::Text,
+             RectF(x0 + S(20), y, b - S(330), r.Height));
+        float l = Knopf(g, r.GetRight() - S(16), y + S(19), L"Test-Bellen", Sekundaer, Aktion::TestBellen) - S(8);
+        Knopf(g, l, y + S(19), L"Rundgang starten", Primaer, Aktion::RundgangStart);
+        y += r.Height + S(24);
+    }
+
     ueberschrift(L"Die letzten 7 Tage");
     const Wochenbericht wb = LetzteSiebenTage();
     const std::wstring bericht = (HundName().empty() ? std::wstring(L"Dein Wachhund") : HundName()) + L" hat " +
@@ -105,7 +115,8 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
             L"Verstecke: gekaperte Programmstarts und WMI-Autostarts.",
             L"Offene Türen: eingeschalteter Remotedesktop und neue Netzwerkfreigaben.",
             L"Bewachter Knochen (einschalten): Köderdateien gegen Verschlüsselungstrojaner. Er meldet, verhindert aber nicht.",
-            L"Gassi-Runde (Alarm-Log): alles auf einmal prüfen, mit Schulnote.",
+            L"Sicherheitscheck (Status): UAC, SmartScreen, Remotedesktop, Freigaben, Virendefinitionen und mehr.",
+            L"Gassi-Runde (Status): alles auf einmal prüfen, mit Schulnote.",
             L"Beschnuppern: Datei ins Fenster ziehen, bevor du sie öffnest. Neue Downloads schnüffelt er selbst ab."});
 
     ueberschrift(L"Umgang mit Funden");

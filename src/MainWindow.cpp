@@ -88,6 +88,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     }
 
     if (!imTrayStarten) {
+        RundgangPruefen();
         ShowWindow(m_hwnd, SW_SHOWNORMAL);
         UpdateWindow(m_hwnd);
     }
@@ -299,6 +300,15 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             StilAnwenden();
             return 0;
         }
+        if (m_rundgang) {
+            if (wp == 27) RundgangBeenden();
+            else if (wp == 13 || wp == 32) {
+                if (m_rundgang >= 4) RundgangBeenden();
+                else ++m_rundgang;
+            }
+            InvalidateRect(m_hwnd, nullptr, FALSE);
+            return 0;
+        }
         if (!m_schnuefDatei.empty()) {
             if (wp == 27) m_schnuefDatei.clear();
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -353,7 +363,10 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             GassiSchritt();
             return 0;
         }
-        if (wp == kTimerSekunde) NachholenPruefen();
+        if (wp == kTimerSekunde) {
+            NachholenPruefen();
+            TagesberichtSchritt();
+        }
         if (wp == kTimerBiss) {
             BissSchritt();
             return 0;
@@ -631,6 +644,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
         e.einrichtungErledigt = true;
         m_whitelist.SetzeEinstellungen(e);
         VertrauenHinzufuegen({});
+        RundgangPruefen();
         break;
     }
     case Aktion::OrdnerVertrauen:
@@ -696,7 +710,24 @@ void MainWindow::Klicken(const Klickbereich& b) {
         m_schnuefDatei.clear();
         break;
     case Aktion::GassiStarten:
+        if (m_rundgang) RundgangBeenden();
         GassiStarten();
+        break;
+    case Aktion::TestBellen:
+        if (m_rundgang) RundgangBeenden();
+        TestBellen();
+        break;
+    case Aktion::RundgangStart:
+        m_rundgang = 1;
+        break;
+    case Aktion::RundgangWeiter:
+        ++m_rundgang;
+        break;
+    case Aktion::RundgangZurueck:
+        if (m_rundgang > 1) --m_rundgang;
+        break;
+    case Aktion::RundgangEnde:
+        RundgangBeenden();
         break;
     case Aktion::GassiSchliessen:
         m_gassi = false;
@@ -1054,6 +1085,7 @@ void MainWindow::VerlaufLaden() {
 void MainWindow::VerlaufSpeichern() const {
     json::Wert liste = json::Wert::Liste();
     for (const auto& e : m_ereignisse) {
+        if (BeginntMit(e.titel, L"Übung:")) continue; // Test-Bellen bleibt nicht im Verlauf
         json::Wert o = json::Wert::Objekt();
         o.Setzen(L"zeit", json::Wert::Text(ZeitText(e.zeit, true)));
         o.Setzen(L"kategorie", json::Wert::Zahl(static_cast<int>(e.kategorie)));
@@ -1148,6 +1180,7 @@ void MainWindow::Zeigen(int tab) {
         if (m_tab == 1) m_netz = m_engine.NetzwerkSchnappschuss();
         if (m_tab == 2) AutostartListeLaden();
     }
+    RundgangPruefen();
     if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
     else ShowWindow(m_hwnd, SW_SHOW);
     SetForegroundWindow(m_hwnd);

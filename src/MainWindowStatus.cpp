@@ -1,6 +1,7 @@
 // MainWindowStatus.cpp – Statusseite (Startbild): Lage auf einen Blick
 #include "MainWindow.h"
 #include "MainWindowIntern.h"
+#include "Statistik.h"
 
 using namespace Gdiplus;
 
@@ -61,7 +62,9 @@ void MainWindow::StatusZeichnen(Graphics& g, float breite, float hoehe) {
     const float tx = x0 + S(136);
     float links = Knopf(g, karte.GetRight() - S(20), y + S(48), L"Alles prüfen", Primaer, Aktion::GassiStarten) - S(8);
     links = Knopf(g, links, y + S(48), pausiert ? L"Fortsetzen" : L"Pausieren", Sekundaer, Aktion::PauseUmschalten);
-    const float tb = std::max(S(100), links - tx - S(16));
+    float links2 = Knopf(g, karte.GetRight() - S(20), y + S(86), L"Test-Bellen", Sekundaer, Aktion::TestBellen) - S(8);
+    links2 = Knopf(g, links2, y + S(86), L"Rundgang", Sekundaer, Aktion::RundgangStart) - S(8);
+    const float tb = std::max(S(100), std::min(links, links2) - tx - S(16));
     Text(g, titel, m_schrift.zustand.get(), farbeLage, RectF(tx, y + S(30), tb, S(40)));
     Text(g, erklaerung, m_schrift.normalText.get(), farbe::Text, RectF(tx, y + S(74), tb, S(22)));
     y += karte.Height + S(14);
@@ -88,6 +91,34 @@ void MainWindow::StatusZeichnen(Graphics& g, float breite, float hoehe) {
     }
     y += S(92) + S(22);
 
+    // --- Heute ---------------------------------------------------------------------
+    {
+        const Tagesbericht t = Heute();
+        Text(g, L"Heute", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
+        y += S(36);
+        const std::wstring wache = t.wachminuten >= 60 ? std::to_wstring(t.wachminuten / 60) + L" h " + std::to_wstring(t.wachminuten % 60) + L" min"
+                                                      : std::to_wstring(t.wachminuten) + L" min";
+        const struct { std::wstring zahl; const wchar_t* was; uint32_t f; } kacheln[] = {
+            {wache, L"auf Wache", farbe::Akzent},
+            {std::to_wstring(t.programmstarts), L"Programmstarts beobachtet", farbe::Akzent},
+            {std::to_wstring(t.geknurrt), L"mal geknurrt (Warnungen)", t.geknurrt ? farbe::Warnung : farbe::Sicher},
+            {std::to_wstring(t.gebellt), L"mal gebellt (Alarme)", t.gebellt ? farbe::Alarm : farbe::Sicher},
+        };
+        const float kb = (b - S(36)) / 4;
+        for (int i = 0; i < 4; ++i) {
+            RectF k(x0 + static_cast<float>(i) * (kb + S(12)), y, kb, S(78));
+            RundFuellen(g, k, S(12), GdiFarbe(farbe::Karte));
+            Text(g, kacheln[i].zahl, m_schrift.zustand.get(), kacheln[i].f, RectF(k.X + S(18), k.Y + S(8), kb - S(30), S(40)));
+            Text(g, kacheln[i].was, m_schrift.klein.get(), farbe::TextGedimmt, RectF(k.X + S(18), k.Y + S(48), kb - S(30), S(20)));
+        }
+        y += S(78) + S(10);
+        const std::wstring wer = HundName().empty() ? std::wstring(L"Dein Wachhund") : HundName();
+        Text(g, t.geknurrt + t.gebellt == 0 ? wer + L" hat heute nichts Auffälliges bemerkt. Ruhig ist gut."
+                                           : wer + L" hat heute " + std::to_wstring(t.geknurrt + t.gebellt) + L"-mal angeschlagen. Sieh im Alarm-Log nach.",
+             m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, b, S(20)));
+        y += S(20) + S(18);
+    }
+
     // --- Offene Funde ---------------------------------------------------------------
     Text(g, L"Offene Funde", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b * 0.5f, S(28)));
     Knopf(g, x0 + b, y, L"Alle anzeigen", Sekundaer, Aktion::Tab, 0);
@@ -108,6 +139,9 @@ void MainWindow::StatusZeichnen(Graphics& g, float breite, float hoehe) {
         BereichMerken(zeile, Aktion::DetailsZeigen, f.id);
         y += zeile.Height + S(6);
     }
+
+    y += S(22);
+    SicherheitZeichnen(g, x0, y, b);
 
     if (e.entwicklermodus) {
         y += S(14);

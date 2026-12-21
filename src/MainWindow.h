@@ -45,6 +45,7 @@ private:
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
         DetailsZeigen, DetailsSchliessen, ShaKopieren, VirusTotal, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen, DateiWaehlen, SchnueffelnSchliessen,
+        TestBellen, RundgangStart, RundgangWeiter, RundgangZurueck, RundgangEnde,
         OrdnerHinzufuegen, ProgrammHinzufuegen, WhitelistEntfernen, DatenordnerOeffnen,
     };
 
@@ -111,6 +112,20 @@ private:
     Befund m_threadBefund;
     std::atomic<bool> m_schnuefGeprueft{false};
     std::jthread m_schnuefThread;
+
+    // Willkommens-Rundgang (Seite 1 bis kRundgangSeiten, 0 = aus), Test-Bellen und Tagesbericht
+    void RundgangZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    void RundgangPruefen();       // beim ersten Öffnen einmal zeigen
+    void RundgangBeenden();
+    void TestBellen();
+    void TagesberichtSchritt();   // jede Sekunde: zählt Wachminuten und Programmstarts
+    void SicherheitZeichnen(Gdiplus::Graphics& g, float x, float& y, float breite);
+    int m_rundgang = 0;
+    ULONGLONG m_wachSekunden = 0;
+    uint64_t m_startStandGezaehlt = 0;
+    uint64_t m_uebungId = 1ULL << 62;
+    std::vector<Pruefpunkt> m_sicherheit;
+    ULONGLONG m_sicherheitZeit = 0;
 
     static bool VollbildAktiv();
     void NachholenPruefen();
