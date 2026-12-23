@@ -15,17 +15,33 @@ namespace wd {
 namespace {
 
 std::wstring Umgebung(const std::wstring& s) {
-    wchar_t buf[4096];
-    DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf, static_cast<DWORD>(std::size(buf)));
-    return (n > 0 && n <= std::size(buf)) ? std::wstring(buf) : s;
+    std::wstring buf(4096, L'\0');
+    DWORD n = ExpandEnvironmentStringsW(s.c_str(), buf.data(), static_cast<DWORD>(buf.size()));
+    if (n > buf.size()) { // sehr lange Befehle
+        buf.resize(n);
+        n = ExpandEnvironmentStringsW(s.c_str(), buf.data(), static_cast<DWORD>(buf.size()));
+    }
+    if (!n || n > buf.size()) return s;
+    buf.resize(n - 1);
+    return buf;
 }
 
 std::wstring RegText(HKEY h, const wchar_t* unter, const wchar_t* name) {
+    constexpr DWORD art = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
     wchar_t buf[2048] = {};
     DWORD n = sizeof(buf);
-    if (RegGetValueW(h, unter, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, buf, &n) != ERROR_SUCCESS)
-        return {};
-    return buf;
+    LSTATUS s = RegGetValueW(h, unter, name, art, nullptr, buf, &n);
+    if (s == ERROR_SUCCESS) return buf;
+    // Überlange Befehle nie überspringen: genau so versteckt sich verschlüsselter PowerShell-Code
+    std::wstring lang;
+    for (int versuch = 0; s == ERROR_MORE_DATA && versuch < 4; ++versuch) {
+        lang.assign(n / sizeof(wchar_t) + 2, L'\0');
+        n = static_cast<DWORD>(lang.size() * sizeof(wchar_t));
+        s = RegGetValueW(h, unter, name, art, nullptr, lang.data(), &n);
+    }
+    if (s != ERROR_SUCCESS) return {};
+    lang.resize(wcsnlen(lang.c_str(), lang.size()));
+    return lang;
 }
 
 void RunOnceLesen(VersteckStand& r, HKEY wurzel, REGSAM ansicht, const wchar_t* praefix) {
@@ -33,7 +49,7 @@ void RunOnceLesen(VersteckStand& r, HKEY wurzel, REGSAM ansicht, const wchar_t* 
     if (RegOpenKeyExW(wurzel, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 0, KEY_READ | ansicht, &h) != ERROR_SUCCESS)
         return;
     for (DWORD i = 0;; ++i) {
-        wchar_t name[1024];
+        wchar_t name[16384]; // längster erlaubter Wertname: ein zu kurzer Puffer würde die Liste abbrechen
         DWORD n = static_cast<DWORD>(std::size(name));
         LSTATUS s = RegEnumValueW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr);
         if (s != ERROR_SUCCESS) break;
@@ -154,7 +170,7 @@ std::optional<VersteckStand> ErweiterungenLesen() {
                 const std::wstring ordner = erweiterungen + L"\\" + id;
                 std::wstring name;
                 for (const auto& version : Unterordner(ordner)) {
-                    auto manifest = json::DateiLesen(ordner + L"\\" + version + L"\\manifest.json");
+                    auto manifest = json::DateiLesen(ordner + L"\\" + version + L"\\manifest.json", nullptr, 1);
                     if (!manifest) continue;
                     const json::Wert* n = manifest->Finde(L"name");
                     if (n && !BeginntMit(n->AlsText(), L"__MSG_")) name = n->AlsText();
@@ -288,16 +304,17 @@ std::optional<VersteckStand> FernzugangLesen() {
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Shares", 0, KEY_READ, &h) !=
         ERROR_SUCCESS)
         return r;
+    std::vector<wchar_t> daten(32768);
     for (DWORD i = 0; i < 500; ++i) {
         wchar_t name[512];
         DWORD n = static_cast<DWORD>(std::size(name));
-        wchar_t daten[4096] = {};
-        DWORD groesse = sizeof(daten) - 2 * sizeof(wchar_t), typ = 0;
-        const LSTATUS s = RegEnumValueW(h, i, name, &n, nullptr, &typ, reinterpret_cast<BYTE*>(daten), &groesse);
+        DWORD groesse = static_cast<DWORD>((daten.size() - 2) * sizeof(wchar_t)), typ = 0;
+        const LSTATUS s = RegEnumValueW(h, i, name, &n, nullptr, &typ, reinterpret_cast<BYTE*>(daten.data()), &groesse);
         if (s == ERROR_NO_MORE_ITEMS) break;
         if (s != ERROR_SUCCESS || typ != REG_MULTI_SZ) continue;
+        daten[groesse / sizeof(wchar_t)] = daten[groesse / sizeof(wchar_t) + 1] = 0;
         std::wstring ordner;
-        for (const wchar_t* z = daten; *z; z += wcslen(z) + 1)
+        for (const wchar_t* z = daten.data(); *z; z += wcslen(z) + 1)
             if (BeginntMit(z, L"Path=")) ordner = z + 5;
         r[L"Freigabe " + std::wstring(name)] = {ordner, L""};
     }
@@ -313,8 +330,7 @@ void KaperungenLesen(VersteckStand& r, const wchar_t* basis, const wchar_t* wert
         wchar_t name[512];
         DWORD n = static_cast<DWORD>(std::size(name));
         const LSTATUS s = RegEnumKeyExW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr);
-        if (s == ERROR_NO_MORE_ITEMS) break;
-        if (s != ERROR_SUCCESS) continue;
+        if (s != ERROR_SUCCESS) break;
         const std::wstring befehl = RegText(h, name, wertName);
         if (!befehl.empty()) r[std::wstring(name) + zusatz] = {befehl, ProgrammAusBefehl(befehl)};
     }

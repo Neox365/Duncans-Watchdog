@@ -50,7 +50,12 @@ private:
 std::optional<Wert> Parsen(const std::string& utf8);
 
 // Datei-Hilfen (atomares Schreiben über .tmp + MoveFileEx)
-std::optional<Wert> DateiLesen(const std::wstring& pfad);
+// Gesperrt oder defekt heißt nicht leer: Wer danach speichert, würde fremde Einträge überschreiben.
+enum class Lesestatus { Ok, Fehlt, Gesperrt, Defekt };
+// Versucht es bei gesperrten oder halb geschriebenen Dateien mehrmals (je 40 ms Abstand).
+std::optional<Wert> DateiLesen(const std::wstring& pfad, Lesestatus* status = nullptr, int versuche = 5);
+// Legt eine unlesbare Datei als "<name>.defekt" beiseite, bevor sie neu geschrieben wird
+void DefektSichern(const std::wstring& pfad);
 bool DateiSchreiben(const std::wstring& pfad, const Wert& wert);
 
 } // namespace wd::json

@@ -100,6 +100,8 @@ Befund Beschnuppern(const std::wstring& pfad, bool mitPruefsumme) {
         r.signatur = SignaturText(s);
         if (!s.herausgeber.empty()) r.signatur += L" von " + s.herausgeber;
         if (s.status == SignaturStatus::Ungueltig) grund(2, L"Die Signatur ist ungültig – die Datei kann verändert worden sein.");
+        else if (s.status == SignaturStatus::Unbekannt)
+            grund(1, L"Die Signatur ließ sich gerade nicht prüfen, vielleicht ist die Datei noch in Benutzung. Versuch es gleich noch einmal.");
         else if (!s.IstSigniert()) grund(1, L"Programm ohne Signatur: niemand steht mit seinem Namen dafür ein.");
     } else {
         r.signatur = L"Bei dieser Dateiart nicht üblich";

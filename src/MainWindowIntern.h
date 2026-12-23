@@ -35,6 +35,7 @@ inline constexpr UINT kMenuePause   = 1002;
 inline constexpr UINT kMenueBeenden = 1003;
 inline constexpr UINT WM_APP_TAB    = WM_APP + 5; // wParam = Tab-Index (für Tests/Automatisierung)
 inline constexpr size_t kMaxEreignisse = 500;
+inline constexpr int kRundgangSeiten = 4;
 
 enum KnopfStil { Primaer = 0, Sekundaer = 1, Gefahr = 2, Erfolg = 3 };
 

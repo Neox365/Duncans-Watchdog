@@ -152,7 +152,7 @@ public:
 
     // Autostart-Eintrag (de)aktivieren – wie der Task-Manager über "StartupApproved", jederzeit umkehrbar.
     // Unsignierte, noch nicht vertraute Programme (laufend, im Autostart) – für den Lernmodus
-    std::vector<std::wstring> UnbekannteProgramme() const;
+    std::vector<std::wstring> UnbekannteProgramme(std::stop_token stop = {}) const; // kann Sekunden dauern; braucht COM
 
     static std::vector<AutostartEintrag> AutostartListe(); // Aufrufer-Thread braucht COM
     static bool AutostartIstAktiv(int ort, const std::wstring& name);
@@ -180,6 +180,17 @@ private:
     std::unordered_set<std::wstring> m_fernAktiv; // nur im Prozess-Thread
     bool m_rdpAktiv = false;
     void ProzessPruefen(DWORD pid, const std::wstring& exeName, DWORD elternPid);
+    struct Startpruefung {
+        DWORD pid = 0;
+        std::wstring name, pfad, eltern;
+        Herkunft herkunft;
+        bool vonClaude = false;
+        int versuche = 0;
+    };
+    bool StartBewerten(const Startpruefung& p, bool letzterVersuch);
+    void NachpruefenSchritt();
+    std::vector<Startpruefung> m_nachpruefen;              // gerade nicht lesbar; nur im Prozess-Thread
+    std::unordered_map<std::wstring, int> m_geraetUnklar;  // wie oft schon nicht lesbar; nur im Prozess-Thread
     HerkunftErmittler m_herkunft; // nur im Prozess-Thread
     mutable std::mutex m_startMutex;
     std::deque<StartEintrag> m_starts;
@@ -213,6 +224,7 @@ private:
 
     std::mutex m_gemeldetMutex;
     std::unordered_set<std::wstring> m_gemeldet;
+    bool m_gesehenGesperrt = false;
     std::unordered_map<std::wstring, std::wstring> m_gesehen; // Schlüssel -> Dateistand (data/gesehen.json)
 
     mutable std::shared_mutex m_pidMutex;

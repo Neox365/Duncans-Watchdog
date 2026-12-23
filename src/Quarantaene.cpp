@@ -89,13 +89,18 @@ bool QuarantaeneAufnehmen(const std::wstring& pfad, std::wstring& fehler) {
         return false;
     }
     const std::wstring voll = Voll(pfad);
+    bool lesbar = false;
+    auto liste = QuarantaeneListe(&lesbar);
+    if (!lesbar) { // nicht überschreiben: darin steht, woher die anderen Dateien stammen
+        fehler = L"Das Quarantäne-Verzeichnis ist gerade gesperrt. Versuch es gleich noch einmal.";
+        return false;
+    }
     ProzesseBeenden(voll);
 
     SYSTEMTIME t;
     GetLocalTime(&t);
     const std::wstring datei = std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(t.wSecond) + L"-" + DateiName(voll) + L".quarantaene";
     // Erst den Index schreiben: so ist nie eine Datei ohne Herkunftsvermerk in der Quarantäne
-    auto liste = QuarantaeneListe();
     liste.push_back({datei, voll, ZeitText(t, true)});
     if (!IndexSpeichern(liste)) {
         fehler = L"Das Quarantäne-Verzeichnis ist nicht beschreibbar.";
@@ -114,7 +119,8 @@ bool QuarantaeneAufnehmen(const std::wstring& pfad, std::wstring& fehler) {
 }
 
 bool QuarantaeneWiederherstellen(const std::wstring& datei, std::wstring& fehler) {
-    auto liste = QuarantaeneListe();
+    bool lesbar = false;
+    auto liste = QuarantaeneListe(&lesbar);
     for (size_t i = 0; i < liste.size(); ++i) {
         if (liste[i].datei != datei) continue;
         if (!MoveFileExW((Ordner() + L"\\" + datei).c_str(), liste[i].original.c_str(), MOVEFILE_COPY_ALLOWED)) {
@@ -126,12 +132,13 @@ bool QuarantaeneWiederherstellen(const std::wstring& datei, std::wstring& fehler
         IndexSpeichern(liste);
         return true;
     }
-    fehler = L"Der Eintrag wurde nicht gefunden.";
+    fehler = lesbar ? L"Der Eintrag wurde nicht gefunden." : L"Das Quarantäne-Verzeichnis ist gerade gesperrt. Versuch es gleich noch einmal.";
     return false;
 }
 
 bool QuarantaeneLoeschen(const std::wstring& datei, std::wstring& fehler) {
-    auto liste = QuarantaeneListe();
+    bool lesbar = false;
+    auto liste = QuarantaeneListe(&lesbar);
     for (size_t i = 0; i < liste.size(); ++i) {
         if (liste[i].datei != datei) continue;
         if (!DeleteFileW((Ordner() + L"\\" + datei).c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) {
@@ -143,13 +150,21 @@ bool QuarantaeneLoeschen(const std::wstring& datei, std::wstring& fehler) {
         IndexSpeichern(liste);
         return true;
     }
-    fehler = L"Der Eintrag wurde nicht gefunden.";
+    fehler = lesbar ? L"Der Eintrag wurde nicht gefunden." : L"Das Quarantäne-Verzeichnis ist gerade gesperrt. Versuch es gleich noch einmal.";
     return false;
 }
 
-std::vector<QuarantaeneEintrag> QuarantaeneListe() {
+std::vector<QuarantaeneEintrag> QuarantaeneListe(bool* lesbar) {
     std::vector<QuarantaeneEintrag> r;
-    auto w = json::DateiLesen(IndexPfad());
+    json::Lesestatus status;
+    auto w = json::DateiLesen(IndexPfad(), &status, lesbar ? 10 : 1);
+    if (lesbar) {
+        *lesbar = status != json::Lesestatus::Gesperrt;
+        if (status == json::Lesestatus::Defekt) {
+            json::DefektSichern(IndexPfad());
+            log::Fehler(L"Das Quarantäne-Verzeichnis ist beschädigt – eine Kopie liegt als index.json.defekt daneben.");
+        }
+    }
     if (!w || !w->IstListe()) return r;
     for (const auto& o : w->Elemente()) {
         auto text = [&](const wchar_t* k) { const json::Wert* v = o.Finde(k); return v ? v->AlsText() : std::wstring(); };

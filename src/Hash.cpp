@@ -8,7 +8,7 @@
 
 namespace wd {
 
-std::wstring Sha256(const std::wstring& pfad) {
+std::wstring Sha256(const std::wstring& pfad, std::stop_token stop) {
     HANDLE datei = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (datei == INVALID_HANDLE_VALUE) return {};
@@ -21,6 +21,7 @@ std::wstring Sha256(const std::wstring& pfad) {
         DWORD n = 0;
         bool ok = true;
         for (;;) {
+            if (stop.stop_requested()) { ok = false; break; }
             if (!ReadFile(datei, puffer.data(), static_cast<DWORD>(puffer.size()), &n, nullptr)) { ok = false; break; }
             if (n == 0) break;
             if (BCryptHashData(hash, puffer.data(), n, 0) != 0) { ok = false; break; }

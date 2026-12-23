@@ -7,7 +7,7 @@
 #include <cstdint>
 
 #ifndef WATCHDOG_VERSION
-#define WATCHDOG_VERSION L"0.4.3"
+#define WATCHDOG_VERSION L"0.4.4"
 #endif
 
 namespace wd {
@@ -35,6 +35,8 @@ inline constexpr UINT WM_APP_NETZWERK      = WM_APP + 2; // Netzwerk-Liste aktua
 inline constexpr UINT WM_APP_TRAY          = WM_APP + 3; // Tray-Icon-Callback
 inline constexpr UINT WM_APP_ZEIGEN        = WM_APP + 4; // Zweite Instanz: Fenster zeigen
 inline constexpr UINT WM_APP_UPDATE        = WM_APP + 6; // Update-Thread ist fertig
+inline constexpr UINT WM_APP_LERNEN        = WM_APP + 7; // Suche für den Lernmodus ist fertig
+inline constexpr UINT WM_APP_DETAILS       = WM_APP + 8; // Prüfsumme für das Detailfenster ist fertig (wParam = Auftrag)
 
 inline constexpr wchar_t kFensterKlasse[] = L"DuncansWatchdogFenster";
 inline constexpr wchar_t kAutostartName[] = L"DuncansWatchdog";
@@ -83,6 +85,23 @@ inline std::wstring DateiName(std::wstring_view pfad) {
 inline std::wstring OrdnerVon(std::wstring_view pfad) {
     size_t p = pfad.find_last_of(L"\\/");
     return p == std::wstring_view::npos ? std::wstring() : std::wstring(pfad.substr(0, p));
+}
+
+// Löst alte Kurznamen auf ("C:\\Users\\BEISPI~1\\x.exe"), damit derselbe Ort immer gleich heißt.
+// Fehlt die Datei schon, wird wenigstens der noch vorhandene Teil des Pfads aufgelöst.
+inline std::wstring LangerPfad(const std::wstring& pfad) {
+    if (pfad.find(L'~') == std::wstring::npos) return pfad;
+    std::wstring vorn = pfad, rest;
+    while (vorn.size() > 3) {
+        wchar_t lang[2048];
+        const DWORD n = GetLongPathNameW(vorn.c_str(), lang, static_cast<DWORD>(std::size(lang)));
+        if (n && n < std::size(lang)) return lang + rest;
+        const size_t p = vorn.find_last_of(L'\\');
+        if (p == std::wstring::npos || p < 3) break;
+        rest = vorn.substr(p) + rest;
+        vorn.resize(p);
+    }
+    return pfad;
 }
 
 // Vollständiger Pfad der laufenden .exe

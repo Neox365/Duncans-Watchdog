@@ -63,11 +63,13 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
 
     m_hundRect = {static_cast<LONG>(karte.X + S(6)), static_cast<LONG>(karte.Y + S(3)),
                   static_cast<LONG>(karte.X + S(166)), static_cast<LONG>(karte.GetBottom() - S(3))};
-    g.Flush(FlushIntentionSync);
-    HDC dc = g.GetHDC();
-    HintergrundMerken(dc);
-    g.ReleaseHDC(dc);
-    m_pose = PoseBerechnen(m_zustand, GetTickCount64());
+    if (!m_teilbild) { // ein Ausschnitt enthält den Hintergrund nicht vollständig
+        g.Flush(FlushIntentionSync);
+        HDC dc = g.GetHDC();
+        HintergrundMerken(dc);
+        g.ReleaseHDC(dc);
+        m_pose = PoseBerechnen(m_zustand, GetTickCount64());
+    }
     if (m_bissStart)
         HundZeichnen(g, RectF(karte.X + S(16), karte.Y + S(9), S(140), S(140)), m_bissZustand, true, AktuellerBiss());
     else

@@ -19,6 +19,6 @@ bool QuarantaeneErlaubt(const std::wstring& pfad);
 bool QuarantaeneAufnehmen(const std::wstring& pfad, std::wstring& fehler);
 bool QuarantaeneWiederherstellen(const std::wstring& datei, std::wstring& fehler); // überschreibt nie
 bool QuarantaeneLoeschen(const std::wstring& datei, std::wstring& fehler);          // endgültig
-std::vector<QuarantaeneEintrag> QuarantaeneListe();
+std::vector<QuarantaeneEintrag> QuarantaeneListe(bool* lesbar = nullptr); // lesbar = false: Verzeichnis ist gerade gesperrt
 
 } // namespace wd

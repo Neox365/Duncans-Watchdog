@@ -230,19 +230,46 @@ std::optional<Wert> Parsen(const std::string& utf8) {
     return Leser(s).Dokument();
 }
 
-std::optional<Wert> DateiLesen(const std::wstring& pfad) {
-    HANDLE h = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
-    LARGE_INTEGER groesse{};
-    std::string inhalt;
-    if (GetFileSizeEx(h, &groesse) && groesse.QuadPart > 0 && groesse.QuadPart < 16 * 1024 * 1024) {
-        inhalt.resize(static_cast<size_t>(groesse.QuadPart));
-        DWORD gelesen = 0;
-        if (!ReadFile(h, inhalt.data(), static_cast<DWORD>(inhalt.size()), &gelesen, nullptr)) gelesen = 0;
-        inhalt.resize(gelesen);
+std::optional<Wert> DateiLesen(const std::wstring& pfad, Lesestatus* status, int versuche) {
+    Lesestatus egal = Lesestatus::Gesperrt;
+    Lesestatus& s = status ? *status : egal;
+    s = Lesestatus::Gesperrt;
+    for (int i = 0; i < versuche; ++i) {
+        if (i) Sleep(40);
+        // Alle Freigaben erlauben: sonst scheitert das Lesen schon, wenn ein Editor oder Virenscanner sie offen hat
+        HANDLE h = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            const DWORD f = GetLastError();
+            s = f == ERROR_FILE_NOT_FOUND || f == ERROR_PATH_NOT_FOUND ? Lesestatus::Fehlt : Lesestatus::Gesperrt;
+            if (s == Lesestatus::Fehlt) return std::nullopt;
+            continue;
+        }
+        LARGE_INTEGER groesse{};
+        std::string inhalt;
+        bool gelesenOk = true;
+        if (GetFileSizeEx(h, &groesse) && groesse.QuadPart > 0 && groesse.QuadPart < 16 * 1024 * 1024) {
+            inhalt.resize(static_cast<size_t>(groesse.QuadPart));
+            DWORD gelesen = 0;
+            gelesenOk = ReadFile(h, inhalt.data(), static_cast<DWORD>(inhalt.size()), &gelesen, nullptr) != FALSE;
+            inhalt.resize(gelesenOk ? gelesen : 0);
+        }
+        CloseHandle(h);
+        if (!gelesenOk) {
+            s = Lesestatus::Gesperrt;
+            continue;
+        }
+        if (auto w = Parsen(inhalt)) {
+            s = Lesestatus::Ok;
+            return w;
+        }
+        s = Lesestatus::Defekt; // vielleicht schreibt gerade jemand: noch einmal versuchen
     }
-    CloseHandle(h);
-    return Parsen(inhalt);
+    return std::nullopt;
+}
+
+void DefektSichern(const std::wstring& pfad) {
+    CopyFileW(pfad.c_str(), (pfad + L".defekt").c_str(), FALSE);
 }
 
 bool DateiSchreiben(const std::wstring& pfad, const Wert& wert) {
@@ -255,7 +282,13 @@ bool DateiSchreiben(const std::wstring& pfad, const Wert& wert) {
     FlushFileBuffers(h);
     CloseHandle(h);
     if (!ok || geschrieben != text.size()) { DeleteFileW(tmp.c_str()); return false; }
-    return MoveFileExW(tmp.c_str(), pfad.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    // Hat gerade jemand die alte Datei offen (Virenscanner, Editor), klappt das Ersetzen erst einen Moment später
+    for (int i = 0; i < 5; ++i) {
+        if (i) Sleep(40);
+        if (MoveFileExW(tmp.c_str(), pfad.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    }
+    DeleteFileW(tmp.c_str());
+    return false;
 }
 
 } // namespace wd::json

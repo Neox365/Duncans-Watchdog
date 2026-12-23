@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <deque>
+#include <map>
 #include <optional>
 #include <memory>
 #include <thread>
@@ -66,7 +67,9 @@ private:
     LRESULT Behandeln(UINT msg, WPARAM wp, LPARAM lp);
 
     // --- Zeichnen ---------------------------------------------------------------
-    void Zeichnen(HDC hdc);
+    void Zeichnen(HDC hdc, const RECT& bereich);  // zeichnet nur, was in bereich liegt
+    bool m_teilbild = false;                      // es wird gerade nur ein Ausschnitt neu gezeichnet
+    void BereichNeuZeichnen(int index);           // nur diese Klickfläche (Hover)
     void KopfzeileZeichnen(Gdiplus::Graphics& g, float breite);
     void StatusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void AlarmLogZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
@@ -77,6 +80,14 @@ private:
     void ScrollleisteZeichnen(Gdiplus::Graphics& g);
     void DetailsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void DetailsOeffnen(uint64_t ereignisId);
+    void DetailsFertig(uint64_t auftrag);
+    // Prüfsumme und Signatur großer Dateien dauern: ein eigener Thread je Auftrag, damit nie auf den vorigen
+    // gewartet werden muss. Das Ergebnis gehört bis WM_APP_DETAILS dem Thread.
+    struct DetailErgebnis { std::wstring sha; SignaturInfo signatur; };
+    struct DetailAuftrag { std::shared_ptr<DetailErgebnis> ergebnis; std::jthread thread; };
+    std::map<uint64_t, DetailAuftrag> m_detailAuftraege;
+    uint64_t m_detailAuftrag = 0; // der zuletzt gestartete; nur er zählt
+    bool m_detailLaeuft = false;
     void HilfeZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void UpdateStarten(bool installieren);
     void StilAnwenden();          // Name, Rasse und Fell übernehmen, Icons neu zeichnen
@@ -90,6 +101,14 @@ private:
     void StartsZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LauscherZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
     void LernmodusZeichnen(Gdiplus::Graphics& g, float breite, float hoehe);
+    // Beim ersten Start prüft ein eigener Thread alle laufenden Programme; das Fenster ist sofort da
+    void LernmodusSuchen();
+    void LernmodusGefunden();
+    bool m_lernSuche = false;
+    std::vector<std::wstring> m_lernFunde;        // gehört bis WM_APP_LERNEN dem Thread
+    std::jthread m_lernThread;
+    void EinstellungenAnwenden();                 // Schalter an Engine und Hund weitergeben
+    bool UeberlagerungOffen() const;              // ein Fenster im Fenster sperrt alles dahinter
 
     // Gassi-Runde: alles auf einmal prüfen; die Prüfung läuft in einem eigenen Thread
     struct Pruefpunkt { int stufe = 0; std::wstring text; }; // 0 gut, 1 kurz ansehen, 2 ernst
@@ -151,6 +170,7 @@ private:
     void BerichtExportieren();    // Funde und Startprotokoll als Textdatei
     void VerlaufLaden();          // data\verlauf.json – Funde überleben Neustarts
     void VerlaufSpeichern() const;
+    bool m_verlaufGesperrt = false; // beim Start nicht lesbar: nicht überschreiben
     void AutostartUmschalten(int ort, const std::wstring& name);
     void AutostartListeLaden();
     void ZustandAktualisieren();

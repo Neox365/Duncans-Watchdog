@@ -61,17 +61,11 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     SetWindowPos(m_hwnd, nullptr, a.left + (a.right - a.left - b) / 2, a.top + (a.bottom - a.top - h) / 2, b, h,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 
-    Einstellungen e = m_whitelist.HoleEinstellungen();
-    m_engine.SetzePausiert(e.pausiert);
-    m_engine.SetzeSensor(Sensor::Autostart, e.autostartWaechter);
-    m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
-    m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
-    m_engine.SetzeKnochen(e.knochen);
-    m_engine.SetzeEntwicklermodus(e.entwicklermodus);
+    const Einstellungen e = m_whitelist.HoleEinstellungen();
+    EinstellungenAnwenden();
     DragAcceptFiles(m_hwnd, TRUE);
 
     VerlaufLaden();
-    HundStilSetzen(e.hundeName, e.rasse, e.fell);
     m_zustand = ZustandBerechnen();
     IconsErzeugen();
     TrayHinzufuegen();
@@ -79,13 +73,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     SetTimer(m_hwnd, kTimerSekunde, 1000, nullptr);
     if (e.updateHinweis) UpdateStarten(false);
 
-    if (!imTrayStarten && !e.einrichtungErledigt) {
-        for (const auto& p : m_engine.UnbekannteProgramme()) m_lernen.emplace_back(p, false);
-        if (m_lernen.empty()) {
-            e.einrichtungErledigt = true;
-            m_whitelist.SetzeEinstellungen(e);
-        }
-    }
+    if (!imTrayStarten && !e.einrichtungErledigt && !m_whitelist.NachladenNoetig()) LernmodusSuchen();
 
     if (!imTrayStarten) {
         RundgangPruefen();
@@ -93,6 +81,46 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
         UpdateWindow(m_hwnd);
     }
     return true;
+}
+
+void MainWindow::EinstellungenAnwenden() {
+    const Einstellungen e = m_whitelist.HoleEinstellungen();
+    m_engine.SetzePausiert(e.pausiert);
+    m_engine.SetzeSensor(Sensor::Autostart, e.autostartWaechter);
+    m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
+    m_engine.SetzeSensor(Sensor::Netzwerk, e.netzwerkWaechter);
+    m_engine.SetzeKnochen(e.knochen);
+    m_engine.SetzeEntwicklermodus(e.entwicklermodus);
+    HundStilSetzen(e.hundeName, e.rasse, e.fell);
+}
+
+bool MainWindow::UeberlagerungOffen() const {
+    return m_details || m_gassi || !m_schnuefDatei.empty() || m_lernSuche || !m_lernen.empty() || m_rundgang;
+}
+
+void MainWindow::LernmodusSuchen() {
+    m_lernSuche = true;
+    m_lernThread = std::jthread([this, hwnd = m_hwnd](std::stop_token stop) {
+        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+        m_lernFunde = m_engine.UnbekannteProgramme(stop);
+        if (com) CoUninitialize();
+        PostMessageW(hwnd, WM_APP_LERNEN, 0, 0);
+    });
+}
+
+void MainWindow::LernmodusGefunden() {
+    if (!m_lernSuche) return;
+    if (m_lernThread.joinable()) m_lernThread.join();
+    m_lernSuche = false;
+    for (const auto& p : m_lernFunde) m_lernen.emplace_back(p, false);
+    m_lernFunde.clear();
+    if (m_lernen.empty()) {
+        Einstellungen e = m_whitelist.HoleEinstellungen();
+        e.einrichtungErledigt = true;
+        m_whitelist.SetzeEinstellungen(e);
+        RundgangPruefen();
+    }
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void MainWindow::DpiAnwenden(UINT dpi) {
@@ -180,7 +208,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(m_hwnd, &ps);
-        Zeichnen(hdc);
+        Zeichnen(hdc, ps.rcPaint);
         EndPaint(m_hwnd, &ps);
         return 0;
     }
@@ -231,19 +259,18 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         int idx = AktuellerBereich(m_maus);
-        if (idx != m_hoverIndex) {
+        if (idx != m_hoverIndex) { // nur die verlassene und die neue Fläche neu zeichnen
+            BereichNeuZeichnen(m_hoverIndex);
+            BereichNeuZeichnen(idx);
             m_hoverIndex = idx;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
         }
         return 0;
     }
     case WM_MOUSELEAVE:
         m_mausVerfolgt = false;
         m_maus = {-1, -1};
-        if (m_hoverIndex != -1) {
-            m_hoverIndex = -1;
-            InvalidateRect(m_hwnd, nullptr, FALSE);
-        }
+        BereichNeuZeichnen(m_hoverIndex);
+        m_hoverIndex = -1;
         return 0;
 
     case WM_SETCURSOR:
@@ -291,7 +318,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
 
     case WM_CHAR:
-        if (m_nameBearbeiten && m_tab == 3) {
+        if (m_nameBearbeiten && m_tab == 3 && !UeberlagerungOffen()) {
             Einstellungen e = m_whitelist.HoleEinstellungen();
             if (wp == 13 || wp == 27) m_nameBearbeiten = false;
             else if (wp == 8) { if (!e.hundeName.empty()) e.hundeName.pop_back(); }
@@ -303,7 +330,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         if (m_rundgang) {
             if (wp == 27) RundgangBeenden();
             else if (wp == 13 || wp == 32) {
-                if (m_rundgang >= 4) RundgangBeenden();
+                if (m_rundgang >= kRundgangSeiten) RundgangBeenden();
                 else ++m_rundgang;
             }
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -324,7 +351,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return 0;
         }
-        if (m_tab != 0 || m_details || !m_lernen.empty()) return 0;
+        if (m_tab != 0 || UeberlagerungOffen()) return 0;
         if (wp == 27) m_suche.clear();                       // Esc
         else if (wp == 8) { if (!m_suche.empty()) m_suche.pop_back(); }
         else if (wp >= 32 && wp != 127 && m_suche.size() < 60) m_suche += static_cast<wchar_t>(wp);
@@ -338,7 +365,7 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == VK_PRIOR) Scrollen(-m_listenRect.Height * 0.9f);
         else if (wp == VK_HOME) Scrollen(-1e9f);
         else if (wp == VK_END) Scrollen(1e9f);
-        else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        else if (wp == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000) && !UeberlagerungOffen()) {
             m_tab = (m_tab + ((GetKeyState(VK_SHIFT) & 0x8000) ? 6 : 1)) % 7;
             if (m_tab == 2) AutostartListeLaden();
             InvalidateRect(m_hwnd, nullptr, FALSE);
@@ -350,7 +377,10 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         wchar_t pfad[MAX_PATH * 4] = {};
         const bool ok = DragQueryFileW(drop, 0, pfad, static_cast<UINT>(std::size(pfad))) != 0; // nur die erste Datei
         DragFinish(drop);
-        if (ok && m_lernen.empty()) SchnueffelnStarten(pfad);
+        if (ok && !m_lernSuche && m_lernen.empty()) {
+            if (m_rundgang) RundgangBeenden(); // die letzte Seite lädt ja gerade dazu ein
+            SchnueffelnStarten(pfad);
+        }
         return 0;
     }
 
@@ -364,6 +394,13 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (wp == kTimerSekunde) {
+            if (m_whitelist.NachladenNoetig() && m_whitelist.Nachladen()) {
+                const Einstellungen e = m_whitelist.HoleEinstellungen();
+                EinstellungenAnwenden();
+                if (e.rundgangGezeigt) m_rundgang = 0;
+                StilAnwenden();
+                VertrauenHinzufuegen({});
+            }
             NachholenPruefen();
             TagesberichtSchritt();
         }
@@ -453,6 +490,14 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         UpdateFertig();
         return 0;
     }
+    if (msg == WM_APP_LERNEN) {
+        LernmodusGefunden();
+        return 0;
+    }
+    if (msg == WM_APP_DETAILS) {
+        DetailsFertig(static_cast<uint64_t>(wp));
+        return 0;
+    }
     if (msg == WM_APP_ZEIGEN) {
         Zeigen();
         return 0;
@@ -487,6 +532,7 @@ int MainWindow::AktuellerBereich(POINT p) const {
 }
 
 void MainWindow::Scrollen(float delta) {
+    if (UeberlagerungOffen()) return;
     float maxScroll = std::max(0.0f, m_inhaltHoehe - m_listenRect.Height);
     float neu = std::clamp(m_scroll[m_tab] + delta, 0.0f, maxScroll);
     if (neu != m_scroll[m_tab]) {
@@ -612,6 +658,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
         break;
     case Aktion::DetailsSchliessen:
         m_details.reset();
+        for (auto& [nr, a] : m_detailAuftraege) a.thread.request_stop(); // die Ergebnisse braucht niemand mehr
         break;
     case Aktion::VirusTotal: // nur die Prüfsumme geht an den Browser, nie die Datei
         ShellExecuteW(m_hwnd, L"open", (L"https://www.virustotal.com/gui/file/" + b.text).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -621,9 +668,13 @@ void MainWindow::Klicken(const Klickbereich& b) {
             EmptyClipboard();
             const size_t bytes = (b.text.size() + 1) * sizeof(wchar_t);
             if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-                memcpy(GlobalLock(mem), b.text.c_str(), bytes);
-                GlobalUnlock(mem);
-                if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+                bool uebergeben = false;
+                if (void* ziel = GlobalLock(mem)) {
+                    memcpy(ziel, b.text.c_str(), bytes);
+                    GlobalUnlock(mem);
+                    uebergeben = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+                }
+                if (!uebergeben) GlobalFree(mem);
             }
             CloseClipboard();
         }
@@ -1049,7 +1100,10 @@ void MainWindow::BerichtExportieren() {
 }
 
 void MainWindow::VerlaufLaden() {
-    auto w = json::DateiLesen(DatenOrdner() + L"\\verlauf.json");
+    json::Lesestatus status;
+    auto w = json::DateiLesen(DatenOrdner() + L"\\verlauf.json", &status, 25);
+    m_verlaufGesperrt = status == json::Lesestatus::Gesperrt;
+    if (m_verlaufGesperrt) log::Warnung(L"verlauf.json ist gesperrt – neue Funde stehen diesmal nur im Protokoll.");
     if (!w || !w->IstListe()) return;
     uint64_t id = 1ULL << 48; // eigener Bereich, kollidiert nicht mit neuen IDs der Engine
     for (const auto& o : w->Elemente()) {
@@ -1083,6 +1137,7 @@ void MainWindow::VerlaufLaden() {
 }
 
 void MainWindow::VerlaufSpeichern() const {
+    if (m_verlaufGesperrt) return;
     json::Wert liste = json::Wert::Liste();
     for (const auto& e : m_ereignisse) {
         if (BeginntMit(e.titel, L"Übung:")) continue; // Test-Bellen bleibt nicht im Verlauf
@@ -1111,6 +1166,10 @@ uint64_t MainWindow::AnzeigeStand() const {
     auto mischen = [&](uint64_t v) { h = (h ^ v) * 1099511628211ULL; };
     for (const wchar_t c : m_geraete) mischen(c);               // "Mikrofon: x.exe"
     if (m_tab == 4) mischen(m_engine.StartZaehler());           // neue Zeilen im Startprotokoll
+    if (m_tab == 6) {                                           // „Heute“ zählt minütlich, die Sicherheitsliste gilt 30 s
+        mischen(m_wachSekunden / 60);
+        mischen(GetTickCount64() / 30000);
+    }
     if (m_tab == 0) {                                           // "Prozess beenden" nur solange der Prozess läuft
         size_t n = 0;
         for (const auto& e : m_ereignisse) {

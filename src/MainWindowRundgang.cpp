@@ -11,8 +11,6 @@ using namespace intern;
 
 namespace {
 
-constexpr int kRundgangSeiten = 4;
-
 struct Seite {
     const wchar_t* titel;
     HundZustand hund;
@@ -49,7 +47,7 @@ const std::vector<Seite>& Seiten() {
 } // namespace
 
 void MainWindow::RundgangPruefen() {
-    if (m_rundgang || !m_lernen.empty()) return;
+    if (m_rundgang || m_lernSuche || !m_lernen.empty()) return;
     if (!m_whitelist.HoleEinstellungen().rundgangGezeigt) m_rundgang = 1;
 }
 
@@ -126,7 +124,10 @@ void MainWindow::TestBellen() {
     e.eltern = L"Duncan's Watchdog";
     e.ursache = L"Du hast „Test-Bellen“ gedrückt. So sieht ein echter Fund aus.";
     m_ereignisse.push_front(std::move(e));
+    ++m_ereignisseGesamt;
     m_tab = 0;
+    m_filter = 0; // sonst bliebe die Übung hinter Filter oder Suche verborgen
+    m_suche.clear();
     m_scroll[0] = 0;
     ZustandAktualisieren();
     if (m_whitelist.HoleEinstellungen().benachrichtigungen)

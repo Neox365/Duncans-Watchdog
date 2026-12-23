@@ -4,6 +4,7 @@
 //   data/settings.json   – Sensor-Schalter und Programm-Optionen
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
@@ -35,6 +36,10 @@ public:
 
     // Lädt whitelist.json und settings.json (legt beim ersten Start Standardwerte an).
     void Laden();
+    // Waren die Dateien beim Start gesperrt? Dann holt Nachladen() sie nach (true = es hat sich etwas geändert).
+    // Bis dahin wird nichts gespeichert, damit keine Einträge verloren gehen.
+    bool NachladenNoetig() const { return m_listeGesperrt || m_einstellungenGesperrt; }
+    bool Nachladen();
 
     // Thread-sicher: Ist diese .exe (vollständiger Pfad) vertrauenswürdig?
     bool IstVertraut(const std::wstring& exePfad) const;
@@ -62,7 +67,10 @@ public:
     static bool MitWindowsStartenAktiv();
 
 private:
-    void WhitelistSpeichern() const;   // Aufrufer hält die Sperre
+    void WhitelistSpeichern();         // Aufrufer hält die Sperre
+    int WhitelistLesen(int versuche);  // Aufrufer hält die Sperre; ergänzt die Listen, Ergebnis: json::Lesestatus
+    int EinstellungenLesen(int versuche);
+    std::atomic<bool> m_listeGesperrt{false}, m_einstellungenGesperrt{false};
     void EinstellungenSpeichern() const;
     static std::wstring OrdnerNormalisieren(const std::wstring& ordner);
 
@@ -78,7 +86,10 @@ private:
 
     // Prüfsummen der einzeln vertrauten Programme (Schlüssel: Pfad klein)
     struct Siegel { std::wstring sha, herausgeber; };
-    bool Unveraendert(const std::wstring& pfad, const std::wstring& norm) const;
+    enum class Siegelstand { Ok, Veraendert, Unlesbar }; // Unlesbar: weder vertrauen noch "verändert" behaupten
+    Siegelstand SiegelPruefen(const std::wstring& pfad, const std::wstring& norm) const;
+    void SiegelLesen(int versuche) const; // Aufrufer hält m_siegelMutex
+    mutable bool m_siegelGesperrt = false;
     mutable std::mutex m_siegelMutex;
     mutable std::map<std::wstring, Siegel> m_siegel;
     mutable std::map<std::wstring, std::pair<std::wstring, bool>> m_pruefCache; // Dateistand -> Ergebnis

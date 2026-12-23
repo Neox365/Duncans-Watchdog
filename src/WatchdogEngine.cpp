@@ -4,6 +4,7 @@
 #include "Geraete.h"
 #include "Json.h"
 #include "Prozessliste.h"
+#include "Hash.h"
 #include "Log.h"
 #include "Verstecke.h"
 #include "Wachposten.h"
@@ -131,8 +132,24 @@ bool KatalogSigniert(const std::wstring& pfad, std::wstring& herausgeber) {
     return ergebnis;
 }
 
+// Windows meldet Lesefehler je nach Stelle roh, als HRESULT oder als CRYPT_E_FILE_ERROR
+bool NichtLesbar(LONG r) {
+    if (r == static_cast<LONG>(CRYPT_E_FILE_ERROR)) return true;
+    for (const DWORD f : {ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION})
+        if (r == static_cast<LONG>(f) || r == static_cast<LONG>(HRESULT_FROM_WIN32(f))) return true;
+    return false;
+}
+
 SignaturInfo SignaturDirektPruefen(const std::wstring& pfad) {
     SignaturInfo info;
+    // Lässt sich die Datei nicht lesen (gesperrt, schon gelöscht), ist die Signatur unbekannt – nicht "ungültig".
+    // Der offene Griff verhindert außerdem, dass sie während der Prüfung gesperrt oder ausgetauscht wird.
+    struct Griff {
+        HANDLE h;
+        ~Griff() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+    } griff{CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (griff.h == INVALID_HANDLE_VALUE) return info;
     WINTRUST_FILE_INFO dateiInfo{};
     dateiInfo.cbStruct = sizeof(dateiInfo);
     dateiInfo.pcwszFilePath = pfad.c_str();
@@ -147,8 +164,7 @@ SignaturInfo SignaturDirektPruefen(const std::wstring& pfad) {
     } else if (r == TRUST_E_NOSIGNATURE || r == TRUST_E_SUBJECT_FORM_UNKNOWN || r == TRUST_E_PROVIDER_UNKNOWN) {
         // Keine eingebettete Signatur – vielleicht über einen Windows-Katalog signiert
         info.status = KatalogSigniert(pfad, info.herausgeber) ? SignaturStatus::Signiert : SignaturStatus::Unsigniert;
-    } else if (r == static_cast<LONG>(ERROR_FILE_NOT_FOUND) || r == static_cast<LONG>(ERROR_PATH_NOT_FOUND) ||
-               r == static_cast<LONG>(ERROR_ACCESS_DENIED) || r == static_cast<LONG>(ERROR_SHARING_VIOLATION)) {
+    } else if (NichtLesbar(r)) {
         info.status = SignaturStatus::Unbekannt;
     } else {
         info.status = SignaturStatus::Ungueltig; // manipuliert, abgelaufen, nicht vertrauenswürdige Stammzertifizierung …
@@ -238,7 +254,7 @@ std::wstring WatchdogEngine::ProzessPfad(DWORD pid) {
         CloseHandle(h);
     }
     if (pfad.empty() && pid > 4) pfad = PfadOhneHandle(pid);
-    return pfad;
+    return LangerPfad(pfad);
 }
 
 bool WatchdogEngine::ProzessBeenden(DWORD pid, const std::wstring& erwarteterPfad, std::wstring& fehler) {
@@ -278,14 +294,17 @@ WatchdogEngine::WatchdogEngine(WhitelistManager& whitelist) : m_whitelist(whitel
     m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     m_netzRefreshEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     m_eigenePid = GetCurrentProcessId();
-    m_eigenerPfadKlein = Klein(EigenerExePfad());
+    m_eigenerPfadKlein = Klein(LangerPfad(EigenerExePfad()));
     wchar_t win[MAX_PATH] = {};
     GetWindowsDirectoryW(win, MAX_PATH);
     m_windowsOrdnerKlein = Klein(win) + L"\\";
     wchar_t pf[MAX_PATH] = {};
     if (ExpandEnvironmentStringsW(L"%ProgramW6432%", pf, MAX_PATH) && pf[0] != L'%')
         m_windowsAppsKlein = Klein(pf) + L"\\windowsapps\\";
-    if (auto g = json::DateiLesen(DatenOrdner() + L"\\gesehen.json"); g && g->IstObjekt())
+    json::Lesestatus gesehenStatus;
+    const auto g = json::DateiLesen(DatenOrdner() + L"\\gesehen.json", &gesehenStatus, 25);
+    m_gesehenGesperrt = gesehenStatus == json::Lesestatus::Gesperrt;
+    if (g && g->IstObjekt())
         for (const auto& [k, v] : g->Eintraege()) m_gesehen[k] = v.AlsText();
 }
 
@@ -381,12 +400,13 @@ bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel, const std:
 }
 
 void WatchdogEngine::GesehenSpeichern() const {
+    if (m_gesehenGesperrt) return; // war beim Start nicht lesbar: den alten Stand nicht überschreiben
     json::Wert o = json::Wert::Objekt();
     for (const auto& [k, v] : m_gesehen) o.Setzen(k, json::Wert::Text(v));
     json::DateiSchreiben(DatenOrdner() + L"\\gesehen.json", o);
 }
 
-std::vector<std::wstring> WatchdogEngine::UnbekannteProgramme() const {
+std::vector<std::wstring> WatchdogEngine::UnbekannteProgramme(std::stop_token stop) const {
     std::set<std::wstring> kandidaten;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
@@ -400,6 +420,7 @@ std::vector<std::wstring> WatchdogEngine::UnbekannteProgramme() const {
 
     std::vector<std::wstring> r;
     for (const auto& p : kandidaten) {
+        if (stop.stop_requested()) return {};
         const std::wstring klein = Klein(p);
         if (p.empty() || klein == m_eigenerPfadKlein || IstSystemPfad(klein) || m_whitelist.IstVertraut(p)) continue;
         const SignaturStatus s = SignaturPruefen(p).status;
@@ -660,13 +681,26 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
     // Letzter bekannter Stand aus data\autostart.json – damit Änderungen auffallen, während der Wachhund aus war
     const std::wstring standPfad = DatenOrdner() + L"\\autostart.json";
     json::Wert stand = json::Wert::Objekt();
-    if (auto w = json::DateiLesen(standPfad); w && w->IstObjekt()) stand = std::move(*w);
+    json::Lesestatus standStatus;
+    auto w = json::DateiLesen(standPfad, &standStatus);
+    // Gesperrt: warten statt mit leerem Stand zu beginnen – sonst blieben Änderungen aus der Zwischenzeit unbemerkt
+    for (int i = 0; standStatus == json::Lesestatus::Gesperrt && i < 60; ++i) {
+        if (WaitForSingleObject(m_stopEvent, 1000) == WAIT_OBJECT_0) break;
+        w = json::DateiLesen(standPfad, &standStatus);
+    }
+    const bool standSchreibbar = standStatus != json::Lesestatus::Gesperrt;
+    if (!standSchreibbar) log::Fehler(L"autostart.json ist dauerhaft gesperrt – Änderungen aus der Zwischenzeit sind nicht erkennbar.");
+    if (standStatus == json::Lesestatus::Defekt) {
+        json::DefektSichern(standPfad);
+        log::Fehler(L"autostart.json ist beschädigt – eine Kopie liegt als autostart.json.defekt daneben.");
+    }
+    if (w && w->IstObjekt()) stand = std::move(*w);
 
     auto standSpeichern = [&](int ortNr, const WerteKarte& werte) {
         json::Wert o = json::Wert::Objekt();
         for (const auto& [name, wert] : werte) o.Setzen(name, json::Wert::Text(wert));
         stand.Setzen(std::to_wstring(ortNr), std::move(o));
-        if (!json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
+        if (standSchreibbar && !json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
     };
 
     // Meldet neue/geänderte/entfernte Einträge zwischen zwei Ständen
@@ -789,7 +823,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                     e.signatur = {};
                 }
                 e.titel = std::wstring(vorher ? L"Geändert: " : L"Neu: ") + art.was + L" " + name;
-                e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert);
+                e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert.substr(0, 2000));
                 if (art.art == Versteck::Erweiterungen) {
                     e.schwere = Schwere::Warnung;
                     e.detail = L"Im Browser unter den Erweiterungen prüfen und bei Bedarf entfernen.";
@@ -831,7 +865,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 speichern = true;
             }
         }
-        if (speichern && !json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
+        if (speichern && standSchreibbar && !json::DateiSchreiben(standPfad, stand)) log::Fehler(L"autostart.json konnte nicht gespeichert werden.");
     };
     SiegelMelden(m_whitelist.BeimStartGeaendert());
     versteckePruefen(true);
@@ -942,6 +976,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
         if (!SensorLaeuft(Sensor::Prozess)) {
             basisGueltig = false; // nach dem Fortsetzen wird eine neue Ausgangsbasis genommen
             m_downloadsBekannt = false;
+            m_nachpruefen.clear();
             continue;
         }
         if (runde % 4 == 0) { // alle 2 Sekunden
@@ -958,6 +993,7 @@ void WatchdogEngine::ProzessSchleife(std::stop_token st) {
                 if (st.stop_requested()) break;
             }
         }
+        NachpruefenSchritt();
         vorher = std::move(jetzt);
         basisGueltig = true;
     }
@@ -985,11 +1021,15 @@ void WatchdogEngine::GeraetePruefen() {
             e.kategorie = Kategorie::Geraet;
             e.pfad = n.pfad;
             e.signatur = SignaturPruefen(n.pfad);
+            // Gerade nicht lesbar: beim nächsten Durchgang noch einmal, nach rund 10 Sekunden als Warnung
+            const bool unklar = !n.pfad.empty() && e.signatur.status == SignaturStatus::Unbekannt;
+            if (unklar && ++m_geraetUnklar[klein] <= 5) continue;
             // Store-Apps: nur Info. Signiert: Warnung (einmal je Programmstand). Unsigniert: Alarm.
-            e.schwere = n.pfad.empty() ? Schwere::Info : e.signatur.IstSigniert() ? Schwere::Warnung : Schwere::Alarm;
+            e.schwere = n.pfad.empty() ? Schwere::Info : e.signatur.IstSigniert() || unklar ? Schwere::Warnung : Schwere::Alarm;
             if (!ErstmalsGemeldet(std::wstring(art) + L"|" + klein, n.pfad, e.schwere != Schwere::Alarm)) continue;
             e.titel = n.name + L" nutzt " + wort;
             e.detail = n.pfad.empty() ? L"Store-App laut Windows-Datenschutzprotokoll."
+                       : unklar       ? L"Die Signatur ließ sich nicht prüfen, die Datei ist gesperrt oder fehlt."
                                       : L"Mit „Vertrauen“ meldet sich dieses Programm nicht mehr.";
             Melden(std::move(e));
         }
@@ -1175,36 +1215,87 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         else m_vonClaude.erase(klein);
     }
 
-    if (m_whitelist.IstVertraut(pfad)) return;
-    if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return;
+    Startpruefung p{pid, exeName, pfad, ProzessPfad(elternPid), herkunft, vonClaude};
+    // Frisch entpackte Dateien sind oft noch gesperrt: dann in den nächsten Runden noch einmal ansehen
+    if (!StartBewerten(p, false) && m_nachpruefen.size() < 200) m_nachpruefen.push_back(std::move(p));
+}
 
-    bool kritisch = Enthaelt(klein, L"\\temp\\") || Enthaelt(klein, L"\\downloads\\") ||
-                    Enthaelt(klein, L"\\appdata\\roaming\\");
-    SignaturInfo sig = SignaturPruefen(pfad);
-    bool signiert = sig.IstSigniert();
-    if (!kritisch && signiert) return; // signiert und aus normalem Ort: kein Grund zu knurren
+void WatchdogEngine::NachpruefenSchritt() {
+    constexpr int kVersuche = 8; // rund 4 Sekunden
+    std::vector<Startpruefung> offen;
+    for (auto& p : m_nachpruefen) {
+        ++p.versuche;
+        if (!StartBewerten(p, p.versuche >= kVersuche)) offen.push_back(std::move(p));
+    }
+    m_nachpruefen.swap(offen);
+}
+
+// false = Datei gerade nicht lesbar, später noch einmal versuchen
+bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) {
+    const std::wstring& pfad = p.pfad;
+    const std::wstring& exeName = p.name;
+    const DWORD pid = p.pid;
+    const bool vonClaude = p.vonClaude;
+    const std::wstring klein = Klein(pfad);
+
+    if (m_whitelist.IstVertraut(pfad)) return true;
+    if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return true;
+
+    const bool temp = Enthaelt(klein, L"\\temp\\");
+    const bool kritisch = temp || Enthaelt(klein, L"\\downloads\\") || Enthaelt(klein, L"\\appdata\\roaming\\");
+    const SignaturInfo sig = SignaturPruefen(pfad);
+    const bool signiert = sig.IstSigniert();
+    const bool unklar = sig.status == SignaturStatus::Unbekannt;
+    if (!kritisch && signiert) return true; // signiert und aus normalem Ort: kein Grund zu knurren
+
+    bool weg = false, laeuft = false;
+    if (unklar) {
+        weg = GetFileAttributesW(pfad.c_str()) == INVALID_FILE_ATTRIBUTES &&
+              (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
+        laeuft = ProzessLaeuft(pid);
+        if (!letzterVersuch && !(weg && !laeuft)) return false;
+    }
 
     // Jede .exe nur einmal pro Sitzung melden (verhindert Spam bei Build-Tools u. Ä.)
     // Warnungen nur einmal überhaupt, Alarme einmal pro Sitzung
-    if (!ErstmalsGemeldet((vonClaude ? L"devproz|" : L"proz|") + klein, pfad, !vonClaude && !(kritisch && !signiert))) return;
+    std::wstring schluessel = klein;
+    if (temp && !signiert && !unklar) {
+        // Installer entpacken dieselbe Datei jedes Mal in einen neuen Zufallsordner: am Inhalt wiedererkennen
+        WIN32_FILE_ATTRIBUTE_DATA f{};
+        if (GetFileAttributesExW(pfad.c_str(), GetFileExInfoStandard, &f) && !f.nFileSizeHigh && f.nFileSizeLow < (200u << 20))
+            if (const std::wstring sha = Sha256(pfad); !sha.empty()) schluessel = L"inhalt|" + Klein(exeName) + L"|" + sha;
+    }
+    if (!ErstmalsGemeldet((unklar ? L"unklar|" : vonClaude ? L"devproz|" : L"proz|") + schluessel, pfad,
+                          !vonClaude && !(kritisch && !signiert)))
+        return true;
 
     Ereignis e;
     e.kategorie = Kategorie::Prozess;
     e.pfad = pfad;
     e.pid = pid;
-    e.eltern = ProzessPfad(elternPid);
-    e.ursache = herkunft.ursache;
-    e.kette = herkunft.kette;
+    e.eltern = p.eltern;
+    e.ursache = p.herkunft.ursache;
+    e.kette = p.herkunft.kette;
     e.signatur = sig;
-    if (kritisch && !signiert) {
+    if (unklar && weg && !laeuft) {
+        e.schwere = Schwere::Info;
+        e.titel = L"Kurz gestartet und schon wieder weg: " + exeName;
+        e.detail = L"Datei und Prozess waren verschwunden, bevor er die Signatur prüfen konnte. Bei Installern und Updates ist das normal.";
+    } else if (unklar) {
+        // Wer sich während des Laufens nicht ansehen lässt, ist aus Temp oder Downloads heraus ernst zu nehmen
+        e.schwere = kritisch && laeuft ? Schwere::Alarm : Schwere::Warnung;
+        e.titel = L"Programm lässt sich nicht prüfen: " + exeName;
+        e.detail = weg ? L"Die Datei ist verschwunden, das Programm läuft aber noch. Ob es signiert ist, ist unbekannt."
+                       : L"Die Datei ist gesperrt oder geschützt. Ob sie signiert ist, ist unbekannt.";
+    } else if (kritisch && !signiert) {
         e.schwere = Schwere::Alarm;
         e.titel = L"Unsigniertes Programm aus kritischem Ordner gestartet: " + exeName;
         e.detail = L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
     } else if (kritisch) {
-        const bool nurAppData = !Enthaelt(klein, L"\\temp\\") && !Enthaelt(klein, L"\\downloads\\");
+        const bool nurAppData = !temp && !Enthaelt(klein, L"\\downloads\\");
         // Microsoft-Updates entpacken sich ständig in neue Temp-Ordner
         const bool microsoft = sig.herausgeber == L"Microsoft Corporation" || sig.herausgeber == L"Microsoft Windows";
-        e.schwere = nurAppData || (microsoft && Enthaelt(klein, L"\\temp\\")) ? Schwere::Info : Schwere::Warnung;
+        e.schwere = nurAppData || (microsoft && temp) ? Schwere::Info : Schwere::Warnung;
         e.titel = L"Programm aus kritischem Ordner gestartet: " + exeName;
         e.detail = L"Signiert von " + (sig.herausgeber.empty() ? std::wstring(L"unbekannt") : sig.herausgeber) +
                    L", startet aber aus Temp, Downloads oder AppData\\Roaming.";
@@ -1220,6 +1311,7 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         e.detail += L" Von Claude gestartet (Entwicklermodus).";
     }
     Melden(std::move(e));
+    return true;
 }
 
 // ===========================================================================

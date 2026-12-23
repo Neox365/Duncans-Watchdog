@@ -183,10 +183,39 @@ void MainWindow::DetailsOeffnen(uint64_t ereignisId) {
         d.groesse = std::to_wstring((n + 1023) / 1024) + L" KB";
         d.erstellt = zeit(f.ftCreationTime);
         d.geaendert = zeit(f.ftLastWriteTime);
-        d.sha = Sha256(d.e.pfad);
-        d.e.signatur = WatchdogEngine::SignaturPruefen(d.e.pfad);
+        // Bei großen Dateien dauert beides Sekunden: im Hintergrund, damit das Fenster bedienbar bleibt
+        m_detailLaeuft = true;
+        const uint64_t auftrag = ++m_detailAuftrag;
+        for (auto& [nr, a] : m_detailAuftraege) a.thread.request_stop();
+        auto ergebnis = std::make_shared<DetailErgebnis>();
+        auto& neu = m_detailAuftraege[auftrag];
+        neu.ergebnis = ergebnis;
+        neu.thread = std::jthread([ergebnis, auftrag, pfad = d.e.pfad, hwnd = m_hwnd](std::stop_token stop) {
+            const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+            ergebnis->signatur = WatchdogEngine::SignaturPruefen(pfad);
+            ergebnis->sha = Sha256(pfad, stop);
+            if (com) CoUninitialize();
+            PostMessageW(hwnd, WM_APP_DETAILS, static_cast<WPARAM>(auftrag), 0);
+        });
+    } else {
+        m_detailLaeuft = false;
+        ++m_detailAuftrag; // ein noch laufender älterer Auftrag zählt nicht mehr
     }
     m_details = std::move(d);
+}
+
+void MainWindow::DetailsFertig(uint64_t auftrag) {
+    const auto it = m_detailAuftraege.find(auftrag);
+    if (it == m_detailAuftraege.end()) return;
+    it->second.thread.join(); // ist mit dem Absenden der Nachricht praktisch fertig
+    const DetailErgebnis ergebnis = std::move(*it->second.ergebnis);
+    m_detailAuftraege.erase(it);
+    if (auftrag != m_detailAuftrag) return;
+    m_detailLaeuft = false;
+    if (!m_details) return;
+    m_details->sha = ergebnis.sha;
+    m_details->e.signatur = ergebnis.signatur;
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
@@ -203,14 +232,14 @@ void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
     const std::pair<const wchar_t*, std::wstring> zeilen[] = {
         {L"Ist das schlimm?", Einschaetzung(d.e)},
         {L"Datei", d.e.pfad},
-        {L"Signatur", signatur},
+        {L"Signatur", m_detailLaeuft && d.e.signatur.status == SignaturStatus::Unbekannt ? std::wstring(L"wird geprüft …") : signatur},
         {L"Größe", d.groesse},
         {L"Erstellt", d.erstellt},
         {L"Geändert", d.geaendert},
         {L"Warum", d.e.ursache},
         {L"Startkette", d.e.kette},
         {L"Gestartet von", d.e.eltern},
-        {L"SHA-256", d.sha},
+        {L"SHA-256", m_detailLaeuft ? std::wstring(L"wird berechnet …") : d.sha},
         {L"Gefunden", ZeitText(d.e.zeit, true)},
     };
     const float b = std::min(S(860), breite - S(60)), h = S(160) + S(30) * static_cast<float>(std::size(zeilen));
@@ -240,6 +269,19 @@ void MainWindow::LernmodusZeichnen(Graphics& g, float breite, float hoehe) {
     SetRectEmpty(&m_hundRect);
     SolidBrush dunkel(GdiFarbe(0x000000, 170));
     g.FillRectangle(&dunkel, 0.0f, 0.0f, breite, hoehe);
+
+    if (m_lernSuche) {
+        const float b = std::min(S(620), breite - S(60)), h = S(130);
+        RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);
+        RundFuellen(g, karte, S(14), GdiFarbe(farbe::Karte));
+        RundRahmen(g, karte, S(14), GdiFarbe(farbe::Akzent, 120), S(1.2f));
+        HundZeichnen(g, RectF(karte.X + S(22), karte.Y + S(25), S(80), S(80)), HundZustand::Aufmerksam, false);
+        Text(g, L"Ich sehe mich kurz bei dir um …", m_schrift.titel.get(), farbe::Text,
+             RectF(karte.X + S(122), karte.Y + S(34), b - S(140), S(28)));
+        Text(g, L"Welche Programme kenne ich noch nicht? Das dauert nur ein paar Sekunden.", m_schrift.klein.get(),
+             farbe::TextGedimmt, RectF(karte.X + S(122), karte.Y + S(66), b - S(140), S(22)));
+        return;
+    }
 
     const float zh = S(40);
     const size_t proSeite = static_cast<size_t>(std::max(1.0f, (hoehe - S(260)) / zh));

@@ -105,15 +105,25 @@ void MainWindow::Schalter(Graphics& g, float x, float y, bool an, Aktion a, uint
 // ===========================================================================
 // Zeichnen
 // ===========================================================================
-void MainWindow::Zeichnen(HDC hdc) {
+void MainWindow::BereichNeuZeichnen(int index) {
+    if (index < 0 || index >= static_cast<int>(m_bereiche.size())) return;
+    const RectF& r = m_bereiche[static_cast<size_t>(index)].r;
+    const RECT z{static_cast<LONG>(r.X) - 3, static_cast<LONG>(r.Y) - 3, static_cast<LONG>(r.GetRight()) + 4,
+                 static_cast<LONG>(r.GetBottom()) + 4};
+    InvalidateRect(m_hwnd, &z, FALSE);
+}
+
+void MainWindow::Zeichnen(HDC hdc, const RECT& bereich) {
     RECT rc;
     GetClientRect(m_hwnd, &rc);
     int w = rc.right - rc.left, h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0 || IsRectEmpty(&bereich)) return;
+    m_teilbild = bereich.left > 0 || bereich.top > 0 || bereich.right < w || bereich.bottom < h;
 
     HDC mem = CreateCompatibleDC(hdc);
     HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
     HGDIOBJ alt = SelectObject(mem, bmp);
+    if (m_teilbild) IntersectClipRect(mem, bereich.left, bereich.top, bereich.right, bereich.bottom);
     {
         Graphics g(mem);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -141,10 +151,12 @@ void MainWindow::Zeichnen(HDC hdc) {
         if (m_details) DetailsZeichnen(g, fw, fh);
         if (m_gassi) GassiZeichnen(g, fw, fh);
         if (!m_schnuefDatei.empty()) SchnueffelnZeichnen(g, fw, fh);
-        if (!m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
+        if (m_lernSuche || !m_lernen.empty()) LernmodusZeichnen(g, fw, fh);
         if (m_rundgang) RundgangZeichnen(g, fw, fh);
     }
-    BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    BitBlt(hdc, bereich.left, bereich.top, bereich.right - bereich.left, bereich.bottom - bereich.top, mem, bereich.left, bereich.top,
+           SRCCOPY);
+    m_teilbild = false;
     SelectObject(mem, alt);
     DeleteObject(bmp);
     DeleteDC(mem);

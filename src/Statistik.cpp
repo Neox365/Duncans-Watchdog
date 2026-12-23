@@ -29,8 +29,8 @@ std::wstring Tag(int zurueck) {
     return b;
 }
 
-json::Wert Laden() {
-    if (auto w = json::DateiLesen(Pfad()); w && w->IstObjekt()) return *w;
+json::Wert Laden(json::Lesestatus* status = nullptr) {
+    if (auto w = json::DateiLesen(Pfad(), status, status ? 5 : 2); w && w->IstObjekt()) return *w;
     return json::Wert::Objekt();
 }
 
@@ -43,7 +43,9 @@ int Zahl(const json::Wert& tag, const wchar_t* name) {
 
 void TatZaehlen(Tat tat, int anzahl) {
     if (anzahl <= 0) return;
-    json::Wert alt = Laden(), neu = json::Wert::Objekt();
+    json::Lesestatus status;
+    json::Wert alt = Laden(&status), neu = json::Wert::Objekt();
+    if (status == json::Lesestatus::Gesperrt) return; // lieber einmal nicht zählen als alle Tage verlieren
     // Nur die letzten 30 Tage behalten
     for (int i = 29; i >= 0; --i) {
         const std::wstring tag = Tag(i);
