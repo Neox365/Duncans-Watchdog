@@ -90,7 +90,8 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     float tb = std::max(S(100), textRechts - tx);
     Text(g, HundName().empty() ? std::wstring(L"STATUS DES WACHHUNDS") : L"STATUS VON " + HundName(), m_schrift.badge.get(), farbe::TextGedimmt, RectF(tx, karte.Y + S(18), tb, S(18)));
     Text(g, ZustandsTitel(m_zustand), m_schrift.zustand.get(), zf, RectF(tx, karte.Y + S(38), tb, S(40)));
-    Text(g, ZustandsText(m_zustand), m_schrift.normalText.get(), farbe::Text, RectF(tx, karte.Y + S(80), tb, S(22)));
+    const std::wstring ende = PauseEnde();
+    Text(g, ZustandsText(m_zustand) + (ende.empty() ? L"" : L" " + ende), m_schrift.normalText.get(), farbe::Text, RectF(tx, karte.Y + S(80), tb, S(22)));
 
     size_t alarme = 0, warnungen = 0;
     for (const auto& e : m_ereignisse) {
@@ -131,7 +132,7 @@ void MainWindow::AlarmLogZeichnen(Graphics& g, float breite, float hoehe) {
     std::vector<const Ereignis*> sichtbar;
     const std::wstring such = Klein(m_suche);
     for (const auto& e : m_ereignisse) {
-        if (m_filter != 0 && static_cast<int>(e.kategorie) != m_filter) continue;
+        if (m_filter != 0 && static_cast<int>(e.kategorie) != m_filter && e.auch != m_filter) continue;
         if (!such.empty() && !Enthaelt(Klein(e.titel + L" " + e.pfad + L" " + e.detail), such)) continue;
         sichtbar.push_back(&e);
     }
@@ -221,7 +222,9 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         if (x + b > knopfLinks - S(4)) return;
         x += Abzeichen(g, x, zeile1, t, c) + S(6);
     };
+    if (e.anzahl > 1) abzeichenWennPlatz(std::to_wstring(e.anzahl) + L"×", farbe::Akzent);
     abzeichenWennPlatz(KategorieText(e.kategorie), KategorieFarbe(e.kategorie));
+    if (e.auch >= 0) abzeichenWennPlatz(KategorieText(static_cast<Kategorie>(e.auch)), KategorieFarbe(static_cast<Kategorie>(e.auch)));
     if (e.schwere == Schwere::Alarm && !e.vertraut) abzeichenWennPlatz(L"Alarm", farbe::Alarm);
     if (e.vertraut) abzeichenWennPlatz(L"Vertraut", farbe::Sicher);
     if (!e.pfad.empty() && e.kategorie != Kategorie::System && e.schwere != Schwere::Info)
@@ -569,7 +572,7 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     // --- Sensoren ---------------------------------------------------------------
     Text(g, L"Sensoren", m_schrift.ueberschrift.get(), farbe::Text, RectF(x0, y, b, S(24)));
     if (e.pausiert)
-        Text(g, L"Gesamte Überwachung ist pausiert", m_schrift.badge.get(), farbe::Schlafend, RectF(x0, y, b, S(24)), false,
+        Text(g, L"Gesamte Überwachung ist pausiert " + PauseEnde(), m_schrift.badge.get(), farbe::Schlafend, RectF(x0, y, b, S(24)), false,
              StringAlignmentFar);
     y += S(34);
     const Zeile sensoren[] = {
@@ -591,7 +594,7 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     const Zeile optionen[] = {
         {L"Mit Windows starten", L"Startet den Wachhund nach der Anmeldung unauffällig im System-Tray.", e.mitWindowsStarten,
          Aktion::OptionUmschalten, 0},
-        {L"Benachrichtigungen bei Alarm", L"Zeigt eine Windows-Benachrichtigung, wenn der Wachhund anschlägt.",
+        {L"Benachrichtigungen bei Alarm", L"Dringendes sofort. Ähnliches fasst er zusammen und meldet es höchstens alle fünf Minuten.",
          e.benachrichtigungen, Aktion::OptionUmschalten, 1},
         {L"Beim Start nach Updates suchen", L"Fragt einmal bei GitHub nach. Sonst geht nichts ins Netz.", e.updateHinweis,
          Aktion::OptionUmschalten, 2},

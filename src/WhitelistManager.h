@@ -18,6 +18,7 @@ struct Einstellungen {
     bool prozessSpuerhund   = true;  // Prozess- & Signatur-Spürhund
     bool netzwerkWaechter   = true;  // Netzwerk-Wächter
     bool pausiert           = false; // Gesamte Überwachung pausiert
+    long long pauseBis      = 0;     // Ende der Pause (Sekunden seit 1970), 0 = bis zum Fortsetzen
     bool mitWindowsStarten  = false; // HKCU\...\Run-Eintrag
     bool benachrichtigungen = true;  // Windows-Benachrichtigungen bei Alarm
     bool einrichtungErledigt = false; // Lernmodus beim ersten Start gezeigt

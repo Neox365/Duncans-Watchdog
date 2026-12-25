@@ -5,6 +5,7 @@
 #include "Statistik.h"
 
 using namespace Gdiplus;
+#include <ctime>
 
 namespace wd {
 
@@ -66,6 +67,8 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     DragAcceptFiles(m_hwnd, TRUE);
 
     VerlaufLaden();
+    GemeldeteLaden();
+    m_pauseErinnerung = GetTickCount64() + 10000; // eine vergessene Pause gleich nach dem Start ansprechen
     m_zustand = ZustandBerechnen();
     IconsErzeugen();
     TrayHinzufuegen();
@@ -84,7 +87,12 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
 }
 
 void MainWindow::EinstellungenAnwenden() {
-    const Einstellungen e = m_whitelist.HoleEinstellungen();
+    Einstellungen e = m_whitelist.HoleEinstellungen();
+    if (e.pausiert && e.pauseBis && PauseVorbei(e.pauseBis)) { // abgelaufen, während der Wachhund aus war
+        e.pausiert = false;
+        e.pauseBis = 0;
+        m_whitelist.SetzeEinstellungen(e);
+    }
     m_engine.SetzePausiert(e.pausiert);
     m_engine.SetzeSensor(Sensor::Autostart, e.autostartWaechter);
     m_engine.SetzeSensor(Sensor::Prozess, e.prozessSpuerhund);
@@ -401,6 +409,8 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
                 StilAnwenden();
                 VertrauenHinzufuegen({});
             }
+            PauseSchritt();
+            AlarmeBuendeln();
             NachholenPruefen();
             TagesberichtSchritt();
         }
@@ -467,7 +477,10 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case kMenueOeffnen: Zeigen(); break;
-        case kMenuePause:   PauseSetzen(!m_engine.IstPausiert()); break;
+        case kMenuePause:
+        case kMenuePause15:
+        case kMenuePause60:
+        case kMenuePauseMorgen: PauseBefehl(LOWORD(wp)); break;
         case kMenueBeenden: Beenden(); break;
         }
         return 0;
@@ -554,7 +567,8 @@ void MainWindow::Klicken(const Klickbereich& b) {
         if (m_tab == 2) AutostartListeLaden();
         break;
     case Aktion::PauseUmschalten:
-        PauseSetzen(!m_engine.IstPausiert());
+        if (m_engine.IstPausiert()) PauseSetzen(false);
+        else PauseMenue();
         break;
     case Aktion::Leeren: {
         const HundZustand vorher = m_zustand;
@@ -896,13 +910,143 @@ void MainWindow::ProzessBeendenFragen(DWORD pid, const std::wstring& pfad) {
     m_engine.NetzwerkJetztAktualisieren();
 }
 
-void MainWindow::PauseSetzen(bool pausiert) {
+// ---------------------------------------------------------------------------
+// Pause: endet von selbst oder erinnert an sich, damit niemand unbemerkt ohne Wachhund dasteht
+// ---------------------------------------------------------------------------
+void MainWindow::PauseSetzen(bool pausiert, long long bis) {
     m_engine.SetzePausiert(pausiert);
     Einstellungen e = m_whitelist.HoleEinstellungen();
     e.pausiert = pausiert;
+    e.pauseBis = pausiert ? bis : 0;
     m_whitelist.SetzeEinstellungen(e);
+    m_pauseErinnerung = GetTickCount64() + 4ULL * 3600 * 1000;
+    if (pausiert) log::Info(bis ? L"Pause " + PauseEnde() + L"." : L"Pause ohne Ende.");
     ZustandAktualisieren();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+bool MainWindow::PauseVorbei(long long bis) {
+    const long long rest = bis - static_cast<long long>(time(nullptr));
+    return rest <= 0 || rest > 28 * 3600; // länger geht es nicht: dann wurde die Uhr verstellt
+}
+
+std::wstring MainWindow::PauseEnde() const {
+    const Einstellungen e = m_whitelist.HoleEinstellungen();
+    if (!e.pausiert || !e.pauseBis) return {};
+    const time_t bis = static_cast<time_t>(e.pauseBis), jetzt = time(nullptr);
+    tm b{}, j{};
+    if (localtime_s(&b, &bis) || localtime_s(&j, &jetzt)) return {};
+    wchar_t t[40];
+    swprintf_s(t, L"bis %s%02d:%02d Uhr", b.tm_yday == j.tm_yday ? L"" : L"morgen ", b.tm_hour, b.tm_min);
+    return t;
+}
+
+void MainWindow::PauseBefehl(UINT menuePunkt) {
+    if (m_engine.IstPausiert()) {
+        PauseSetzen(false);
+        return;
+    }
+    const time_t jetzt = time(nullptr);
+    long long bis = 0;
+    if (menuePunkt == kMenuePause15) bis = jetzt + 15 * 60;
+    if (menuePunkt == kMenuePause60) bis = jetzt + 60 * 60;
+    if (menuePunkt == kMenuePauseMorgen) {
+        tm t{};
+        if (localtime_s(&t, &jetzt)) return;
+        if (t.tm_hour >= 5) ++t.tm_mday; // nachts um eins ist mit „morgen früh“ derselbe Tag gemeint
+        t.tm_hour = 8;
+        t.tm_min = t.tm_sec = 0;
+        t.tm_isdst = -1;
+        bis = mktime(&t);
+    }
+    PauseSetzen(true, bis);
+}
+
+namespace {
+void PausePunkte(HMENU menue) {
+    AppendMenuW(menue, MF_STRING, kMenuePause15, L"15 Minuten");
+    AppendMenuW(menue, MF_STRING, kMenuePause60, L"1 Stunde");
+    AppendMenuW(menue, MF_STRING, kMenuePauseMorgen, L"Bis morgen früh (8 Uhr)");
+    AppendMenuW(menue, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menue, MF_STRING, kMenuePause, L"Bis ich ihn wecke");
+}
+} // namespace
+
+void MainWindow::PauseMenue() {
+    HMENU menue = CreatePopupMenu();
+    PausePunkte(menue);
+    POINT p;
+    GetCursorPos(&p);
+    const UINT wahl = static_cast<UINT>(TrackPopupMenuEx(menue, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, p.x, p.y, m_hwnd, nullptr));
+    DestroyMenu(menue);
+    if (wahl && !m_engine.IstPausiert()) PauseBefehl(wahl);
+}
+
+void MainWindow::PauseSchritt() {
+    if (!m_engine.IstPausiert()) return;
+    const std::wstring wer = HundName().empty() ? std::wstring(L"Der Wachhund") : HundName();
+    const long long bis = m_whitelist.HoleEinstellungen().pauseBis;
+    if (bis) {
+        if (!PauseVorbei(bis)) {
+            if (const std::wstring ende = PauseEnde(); ende != m_pauseText) { // um Mitternacht wird aus „morgen“ heute
+                m_pauseText = ende;
+                TrayAktualisieren();
+                InvalidateRect(m_hwnd, nullptr, FALSE);
+            }
+            return;
+        }
+        PauseSetzen(false);
+        Benachrichtigen(wer + L" ist wieder wach", L"Die Pause ist vorbei, dein PC wird wieder bewacht.", false);
+        return;
+    }
+    if (GetTickCount64() < m_pauseErinnerung) return;
+    m_pauseErinnerung = GetTickCount64() + 12ULL * 3600 * 1000;
+    log::Info(L"Erinnerung: Die Überwachung ist noch pausiert.");
+    Benachrichtigen(wer + L" schläft noch", L"Die Überwachung ist pausiert, gerade wird nichts geprüft. "
+                                            L"Rechtsklick auf das Hunde-Symbol weckt ihn.", false);
+}
+
+// ---------------------------------------------------------------------------
+// Neue Funde
+// ---------------------------------------------------------------------------
+void MainWindow::FundEinsortieren(Ereignis e) {
+    // Fernzugriff-Alarme bleiben immer eigene Karten und werden nie von einem gewöhnlichen Fund verdrängt
+    auto buendelbar = [](const Ereignis& x) {
+        return (x.kategorie == Kategorie::Prozess || x.kategorie == Kategorie::Netzwerk) && !BeginntMit(x.titel, L"Fernzugriff");
+    };
+    ++m_ereignisseGesamt;
+    if (buendelbar(e)) {
+        const std::wstring pfad = Klein(e.pfad);
+        for (auto it = m_ereignisse.begin(); it != m_ereignisse.end();) {
+            const bool passt = buendelbar(*it) && ((!pfad.empty() && Klein(it->pfad) == pfad) || (!e.gruppe.empty() && it->gruppe == e.gruppe));
+            if (!passt) {
+                ++it;
+                continue;
+            }
+            Ereignis alt = std::move(*it);
+            it = m_ereignisse.erase(it);
+            --m_ereignisseGesamt;
+            const int summe = std::min(e.anzahl + alt.anzahl, 9999);
+            // Der ernstere Fund bleibt stehen: Eine spätere Kleinigkeit darf keinen offenen Alarm verdecken
+            if (!alt.vertraut && alt.schwere > e.schwere) {
+                alt.id = e.id;
+                alt.zeit = e.zeit;
+                alt.pfad = e.pfad;
+                if (e.pid) alt.pid = e.pid;
+                std::swap(e, alt);
+            }
+            e.anzahl = summe;
+            const int zweite = alt.kategorie != e.kategorie ? static_cast<int>(alt.kategorie) : alt.auch;
+            if (e.auch < 0 && zweite >= 0 && zweite != static_cast<int>(e.kategorie)) {
+                e.auch = zweite;
+                if (alt.kategorie != e.kategorie && !alt.detail.empty()) e.detail += L"  ·  " + alt.detail;
+            }
+            if (e.ursache.empty()) e.ursache = alt.ursache;
+            if (e.kette.empty()) e.kette = alt.kette;
+            if (e.eltern.empty()) e.eltern = alt.eltern;
+        }
+    }
+    m_ereignisse.push_front(std::move(e));
 }
 
 void MainWindow::EreignisseAbholen() {
@@ -910,49 +1054,92 @@ void MainWindow::EreignisseAbholen() {
     if (neu.empty()) return;
     if (m_tab == 2) AutostartListeLaden();
 
-    size_t neueAlarme = 0;
+    const size_t kartenVorher = m_ereignisse.size();
+    int alarme = 0, warnungen = 0;
+    size_t dringende = 0;
+    std::wstring dringendTitel, dringendText; // der neueste
     std::wstring geraetWarnung; // Zugriffe auf Mikrofon/Kamera melden sich auch als Warnung
     for (auto& e : neu) {
-        ++m_ereignisseGesamt;
-        if (e.schwere == Schwere::Alarm) ++neueAlarme;
-        if (e.kategorie == Kategorie::Geraet && e.schwere == Schwere::Warnung) geraetWarnung = e.titel + L"\n" + e.pfad;
-        // Wiederholte Prozess-/Netzwerk-Funde ersetzen den alten Eintrag, statt den Verlauf zu füllen
-        // Fernzugriff-Alarme dürfen nicht durch einen gewöhnlichen Prozessfund verdrängt werden
-        if ((e.kategorie == Kategorie::Prozess || e.kategorie == Kategorie::Netzwerk) && !BeginntMit(e.titel, L"Fernzugriff"))
-            m_ereignisseGesamt -= std::erase_if(m_ereignisse, [&](const Ereignis& alt) {
-                return alt.kategorie == e.kategorie && alt.pfad == e.pfad && !BeginntMit(alt.titel, L"Fernzugriff");
-            });
-        m_ereignisse.push_front(std::move(e));
-    }
-    while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
-    int warnungen = 0;
-    for (size_t i = 0; i < std::min(neu.size(), m_ereignisse.size()); ++i)
-        if (m_ereignisse[i].schwere == Schwere::Warnung) ++warnungen;
-    TatZaehlen(Tat::Geknurrt, warnungen);
-    TatZaehlen(Tat::Gebellt, static_cast<int>(neueAlarme));
-
-    // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
-    if (m_scroll[0] > 0) m_scroll[0] += static_cast<float>(neu.size()) * (S(144) + S(10));
-
-    // Im Spielmodus zählen Mikrofon- und Kamera-Hinweise nicht als Alarm
-    if (neueAlarme == 0 && !geraetWarnung.empty())
-        Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, !(m_whitelist.HoleEinstellungen().spielmodus && VollbildAktiv()));
-    if (neueAlarme > 0 && m_whitelist.HoleEinstellungen().benachrichtigungen) {
-        // Den neuesten Alarm suchen (liegt vorne in der Liste)
-        const Ereignis* erster = nullptr;
-        for (const auto& e : m_ereignisse)
-            if (e.schwere == Schwere::Alarm) { erster = &e; break; }
-        if (erster) {
-            std::wstring titel = neueAlarme == 1 ? std::wstring(L"Alarm! ") + KategorieText(erster->kategorie)
-                                                 : std::to_wstring(neueAlarme) + L" neue Alarme";
-            std::wstring text = erster->titel;
-            if (!erster->pfad.empty()) text += L"\n" + erster->pfad;
-            Benachrichtigen(titel, text, true);
+        if (e.schwere == Schwere::Alarm) {
+            ++alarme;
+            if (e.dringend) {
+                ++dringende;
+                dringendTitel = std::wstring(L"Alarm! ") + KategorieText(e.kategorie);
+                dringendText = e.titel + (e.pfad.empty() ? L"" : L"\n" + e.pfad);
+            } else {
+                AlarmVormerken(e);
+            }
+        } else if (e.schwere == Schwere::Warnung) {
+            ++warnungen;
+            if (e.kategorie == Kategorie::Geraet) geraetWarnung = e.titel + L"\n" + e.pfad;
         }
+        FundEinsortieren(std::move(e));
+    }
+    // Liste bleibt beim Lesen stehen: Scrollposition um die neuen Karten verschieben
+    if (m_scroll[0] > 0 && m_ereignisse.size() > kartenVorher)
+        m_scroll[0] += static_cast<float>(m_ereignisse.size() - kartenVorher) * (S(144) + S(10));
+    while (m_ereignisse.size() > kMaxEreignisse) m_ereignisse.pop_back();
+    TatZaehlen(Tat::Geknurrt, warnungen);
+    TatZaehlen(Tat::Gebellt, alarme);
+
+    if (dringende > 0) {
+        Benachrichtigen(dringende == 1 ? dringendTitel : std::to_wstring(dringende) + L" neue Alarme", dringendText, true);
+        m_alarmFrei = std::max(m_alarmFrei, GetTickCount64() + 15000); // den dringenden Hinweis nicht gleich überdecken
+    } else if (!geraetWarnung.empty()) {
+        // Im Spielmodus zählen Mikrofon- und Kamera-Hinweise nicht als Alarm
+        Benachrichtigen(L"Mikrofon/Kamera", geraetWarnung, !(m_whitelist.HoleEinstellungen().spielmodus && VollbildAktiv()));
     }
     ZustandAktualisieren();
     VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void MainWindow::AlarmVormerken(const Ereignis& e) {
+    constexpr long long kWiederholung = 24 * 3600; // derselbe Inhalt meldet sich höchstens einmal am Tag
+    const std::wstring gruppe = e.gruppe.empty() ? Klein(e.titel + L"|" + e.pfad) : e.gruppe;
+    if (auto it = m_alarmGemeldet.find(gruppe); it != m_alarmGemeldet.end() && time(nullptr) - it->second < kWiederholung) return;
+    for (const auto& w : m_wartendeAlarme)
+        if (w.gruppe == gruppe) return;
+    if (m_wartendeAlarme.empty()) m_alarmFrei = std::max(m_alarmFrei, GetTickCount64() + 3000); // kurz sammeln: selten kommt einer allein
+    m_wartendeAlarme.push_back({gruppe, e.titel, e.pfad});
+}
+
+void MainWindow::AlarmeBuendeln() {
+    if (m_wartendeAlarme.empty() || GetTickCount64() < m_alarmFrei) return;
+    // Was inzwischen erledigt oder vertraut ist, muss sich nicht mehr melden
+    std::erase_if(m_wartendeAlarme, [&](const WartenderAlarm& w) {
+        return std::none_of(m_ereignisse.begin(), m_ereignisse.end(), [&](const Ereignis& e) {
+            return !e.vertraut && e.schwere == Schwere::Alarm && (e.pfad == w.pfad || (!e.gruppe.empty() && e.gruppe == w.gruppe));
+        });
+    });
+    if (m_wartendeAlarme.empty()) return;
+    const size_t n = m_wartendeAlarme.size();
+    const WartenderAlarm& erster = m_wartendeAlarme.front();
+    if (n == 1) Benachrichtigen(L"Alarm! Kurz ansehen", erster.titel + (erster.pfad.empty() ? L"" : L"\n" + erster.pfad), true);
+    else Benachrichtigen(std::to_wstring(n) + L" neue Alarme", erster.titel + L"\nund " + std::to_wstring(n - 1) +
+                         (n == 2 ? L" weiterer" : L" weitere") + L" im Alarm-Log.", true);
+    for (const auto& w : m_wartendeAlarme) m_alarmGemeldet[w.gruppe] = time(nullptr);
+    m_wartendeAlarme.clear();
+    m_alarmFrei = GetTickCount64() + 5 * 60 * 1000;
+    GemeldeteSpeichern();
+}
+
+void MainWindow::GemeldeteLaden() {
+    const auto w = json::DateiLesen(DatenOrdner() + L"\\gemeldet.json");
+    if (!w || !w->IstObjekt()) return; // schlimmstenfalls meldet sich etwas einmal zu viel
+    const long long jetzt = time(nullptr);
+    for (const auto& [gruppe, v] : w->Eintraege()) {
+        const double wann = v.AlsZahl();
+        if (wann > static_cast<double>(jetzt - 24 * 3600) && wann <= static_cast<double>(jetzt)) m_alarmGemeldet[gruppe] = static_cast<long long>(wann);
+    }
+}
+
+void MainWindow::GemeldeteSpeichern() const {
+    json::Wert o = json::Wert::Objekt();
+    const long long grenze = time(nullptr) - 24 * 3600;
+    for (const auto& [gruppe, wann] : m_alarmGemeldet)
+        if (wann > grenze) o.Setzen(gruppe, json::Wert::Zahl(static_cast<double>(wann)));
+    json::DateiSchreiben(DatenOrdner() + L"\\gemeldet.json", o);
 }
 
 void MainWindow::AutostartListeLaden() {
@@ -1074,7 +1261,7 @@ void MainWindow::BerichtExportieren() {
     const wchar_t* const stufen[] = {L"Info", L"Warnung", L"ALARM"};
     for (const auto& e : m_ereignisse) {
         r += L"\r\n[" + ZeitText(e.zeit, true) + L"] " + stufen[static_cast<int>(e.schwere)] + L" · " + KategorieText(e.kategorie) +
-             L"\r\n  " + e.titel + L"\r\n";
+             (e.anzahl > 1 ? L" · " + std::to_wstring(e.anzahl) + L"-mal" : L"") + L"\r\n  " + e.titel + L"\r\n";
         if (!e.pfad.empty()) r += L"  Datei: " + e.pfad + L"  (" + SignaturText(e.signatur) + L")\r\n";
         if (!e.ursache.empty()) r += L"  Warum: " + e.ursache + L"\r\n";
         if (!e.kette.empty()) r += L"  Startkette: " + e.kette + L"\r\n";
@@ -1130,6 +1317,9 @@ void MainWindow::VerlaufLaden() {
         e.eltern = text(L"eltern");
         e.ursache = text(L"ursache");
         e.kette = text(L"kette");
+        e.gruppe = text(L"gruppe");
+        e.anzahl = zahl(L"anzahl", 1, 9999, 1);
+        e.auch = zahl(L"auch", 0, 4, -1);
         e.vertraut = !e.pfad.empty() && m_whitelist.IstVertraut(e.pfad);
         m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
     }
@@ -1153,6 +1343,9 @@ void MainWindow::VerlaufSpeichern() const {
         o.Setzen(L"kette", json::Wert::Text(e.kette));
         o.Setzen(L"signatur", json::Wert::Zahl(static_cast<int>(e.signatur.status)));
         o.Setzen(L"herausgeber", json::Wert::Text(e.signatur.herausgeber));
+        if (!e.gruppe.empty()) o.Setzen(L"gruppe", json::Wert::Text(e.gruppe));
+        if (e.anzahl > 1) o.Setzen(L"anzahl", json::Wert::Zahl(e.anzahl));
+        if (e.auch >= 0) o.Setzen(L"auch", json::Wert::Zahl(e.auch));
         o.Setzen(L"autostartOrt", json::Wert::Zahl(e.autostartOrt));
         o.Setzen(L"autostartName", json::Wert::Text(e.autostartName));
         liste.Anhaengen(std::move(o));
@@ -1280,6 +1473,7 @@ void MainWindow::TrayAktualisieren() {
     m_nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     m_nid.hIcon = m_bellt ? m_bellIcon : m_trayIcons[static_cast<int>(m_zustand)];
     std::wstring tip = std::wstring(L"Duncan's Watchdog\n") + ZustandsText(m_zustand);
+    if (const std::wstring ende = PauseEnde(); !ende.empty()) tip += L" " + ende;
     wcsncpy_s(m_nid.szTip, tip.c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &m_nid);
 }
@@ -1287,7 +1481,13 @@ void MainWindow::TrayAktualisieren() {
 void MainWindow::TrayMenue() {
     HMENU menue = CreatePopupMenu();
     AppendMenuW(menue, MF_STRING, kMenueOeffnen, L"Wachhund öffnen");
-    AppendMenuW(menue, MF_STRING, kMenuePause, m_engine.IstPausiert() ? L"Überwachung fortsetzen" : L"Überwachung pausieren");
+    if (m_engine.IstPausiert()) {
+        AppendMenuW(menue, MF_STRING, kMenuePause, L"Überwachung fortsetzen");
+    } else {
+        HMENU dauer = CreatePopupMenu(); // gehört nach dem Anhängen zum Menü und wird mit ihm freigegeben
+        PausePunkte(dauer);
+        AppendMenuW(menue, MF_POPUP, reinterpret_cast<UINT_PTR>(dauer), L"Überwachung pausieren");
+    }
     AppendMenuW(menue, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menue, MF_STRING, kMenueBeenden, L"Beenden");
     SetMenuDefaultItem(menue, kMenueOeffnen, FALSE);

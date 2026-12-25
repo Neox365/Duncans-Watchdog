@@ -42,4 +42,8 @@ void KnochenEinsammeln(); // löscht nur unveränderte Köder
 // Leer = alles unberührt, sonst was passiert ist
 std::wstring KnochenPruefen();
 
+// Können hier nur Administratoren etwas ablegen oder ändern? In C:\\Windows gibt es Unterordner, in die jedes
+// Programm schreiben darf (etwa Tasks oder System32\\spool\\drivers\\color) – denen darf der Wachhund nicht blind trauen.
+bool GeschuetzterOrt(const std::wstring& pfad);
+
 } // namespace wd

@@ -102,6 +102,7 @@ int WhitelistManager::EinstellungenLesen(int versuche) {
         e.prozessSpuerhund   = b(L"prozessSpuerhund", true);
         e.netzwerkWaechter   = b(L"netzwerkWaechter", true);
         e.pausiert           = b(L"pausiert", false);
+        if (const json::Wert* v = s->Finde(L"pauseBis")) e.pauseBis = static_cast<long long>(std::clamp(v->AlsZahl(), 0.0, 1e12));
         e.benachrichtigungen = b(L"benachrichtigungen", true);
         e.einrichtungErledigt = b(L"einrichtungErledigt", false);
         e.updateHinweis      = b(L"updateHinweis", false);
@@ -379,6 +380,7 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"prozessSpuerhund", json::Wert::Bool(m_einstellungen.prozessSpuerhund));
     s.Setzen(L"netzwerkWaechter", json::Wert::Bool(m_einstellungen.netzwerkWaechter));
     s.Setzen(L"pausiert", json::Wert::Bool(m_einstellungen.pausiert));
+    s.Setzen(L"pauseBis", json::Wert::Zahl(static_cast<double>(m_einstellungen.pauseBis)));
     s.Setzen(L"mitWindowsStarten", json::Wert::Bool(m_einstellungen.mitWindowsStarten));
     s.Setzen(L"benachrichtigungen", json::Wert::Bool(m_einstellungen.benachrichtigungen));
     s.Setzen(L"einrichtungErledigt", json::Wert::Bool(m_einstellungen.einrichtungErledigt));

@@ -56,6 +56,10 @@ struct Ereignis {
     std::wstring kette;    // Startkette
     int autostartOrt = -1;      // 0 HKCU, 1 HKLM, 2 HKLM 32-Bit, 3 Benutzer-Ordner, 4 gemeinsamer Ordner
     std::wstring autostartName; // Name des Registry-Werts bzw. der Datei
+    std::wstring gruppe;   // gleicher Inhalt an wechselnden Orten: wird zu einem Fund zusammengefasst
+    int anzahl = 1;        // so oft gemeldet
+    int auch = -1;         // zweite Kategorie desselben Programms (etwa Prozess und Netzwerk), -1 = keine
+    bool dringend = true;  // false: darf gebündelt gemeldet werden statt sofort
 };
 
 struct NetzVerbindung {
@@ -168,7 +172,12 @@ private:
     void FernzugriffPruefen(const std::unordered_map<DWORD, std::pair<std::wstring, DWORD>>& prozesse, bool erstmals);
     void KnochenBewachen();
     void DownloadsSchnueffeln(); // neue Dateien in „Downloads“, nur im Prozess-Thread
-    std::unordered_map<std::wstring, ULONGLONG> m_downloads; // Name -> Größe; kUngeprueft-Bit = noch nicht beschnuppert
+    struct DownloadStand {
+        ULONGLONG groesse = 0, zeit = 0;
+        bool offen = false;   // noch nicht beschnuppert
+        bool ersetzt = false; // war schon bekannt und wurde überschrieben
+    };
+    std::unordered_map<std::wstring, DownloadStand> m_downloads;
     bool m_downloadsBekannt = false;
     std::atomic<bool> m_knochen{false};
     std::atomic<bool> m_entwicklermodus{false};
@@ -225,7 +234,12 @@ private:
     std::mutex m_gemeldetMutex;
     std::unordered_set<std::wstring> m_gemeldet;
     bool m_gesehenGesperrt = false;
-    std::unordered_map<std::wstring, std::wstring> m_gesehen; // Schlüssel -> Dateistand (data/gesehen.json)
+    struct Gesehen { std::wstring stand; int tag = 0; }; // tag = zuletzt gesehen, Tage seit 1970
+    std::unordered_map<std::wstring, Gesehen> m_gesehen;  // data/gesehen.json
+    void GesehenLaden();
+    // Prüfsummen von Programmen aus Sammelordnern, solange die Datei gleich bleibt; nur im Prozess-Thread
+    std::unordered_map<std::wstring, std::pair<std::wstring, std::wstring>> m_inhalte;
+    std::wstring InhaltsSumme(const std::wstring& pfad);
 
     mutable std::shared_mutex m_pidMutex;
     std::unordered_set<DWORD> m_lebendePids;

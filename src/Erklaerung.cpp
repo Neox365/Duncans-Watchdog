@@ -44,6 +44,7 @@ std::wstring Einschaetzung(const Ereignis& e) {
     if (signiert) return L"Wahrscheinlich harmlos: signiert von " + wer + L".";
     if (Enthaelt(p, L"\\temp\\") || Enthaelt(p, L"\\downloads\\") || Enthaelt(p, L"\\appdata\\roaming\\"))
         return L"Ernst nehmen, wenn du es nicht selbst gestartet hast: unsigniert und aus einem Sammelordner.";
+    if (p.find(L":\\windows\\") == 1) return L"Ernst nehmen: ohne Signatur in einem Windows-Ordner, in den jedes Programm schreiben darf.";
     if (BeginntMit(p, L"c:\\program files")) return L"Meist harmlos: installiertes Programm ohne Signatur.";
     return L"Kurz prüfen: ohne Signatur. Bei eigenen Programmen und Mods ist das normal.";
 }

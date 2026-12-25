@@ -22,6 +22,8 @@
 #include <shobjidl.h>
 
 #include <algorithm>
+#include <ctime>
+#include <iterator>
 #include <map>
 #include <set>
 
@@ -301,11 +303,7 @@ WatchdogEngine::WatchdogEngine(WhitelistManager& whitelist) : m_whitelist(whitel
     wchar_t pf[MAX_PATH] = {};
     if (ExpandEnvironmentStringsW(L"%ProgramW6432%", pf, MAX_PATH) && pf[0] != L'%')
         m_windowsAppsKlein = Klein(pf) + L"\\windowsapps\\";
-    json::Lesestatus gesehenStatus;
-    const auto g = json::DateiLesen(DatenOrdner() + L"\\gesehen.json", &gesehenStatus, 25);
-    m_gesehenGesperrt = gesehenStatus == json::Lesestatus::Gesperrt;
-    if (g && g->IstObjekt())
-        for (const auto& [k, v] : g->Eintraege()) m_gesehen[k] = v.AlsText();
+    GesehenLaden();
 }
 
 WatchdogEngine::~WatchdogEngine() {
@@ -385,16 +383,60 @@ std::wstring DateiStand(const std::wstring& pfad) {
     return std::to_wstring(f.nFileSizeLow) + L"-" + std::to_wstring(f.ftLastWriteTime.dwHighDateTime) + L"-" +
            std::to_wstring(f.ftLastWriteTime.dwLowDateTime);
 }
+int Tag() { return static_cast<int>(time(nullptr) / 86400); }
 } // namespace
+
+// Was lange nicht mehr auftauchte, wird vergessen – sonst wächst die Liste für immer
+void WatchdogEngine::GesehenLaden() {
+    constexpr int kTage = 180;
+    constexpr size_t kHoechstens = 3000;
+    json::Lesestatus status;
+    const auto g = json::DateiLesen(DatenOrdner() + L"\\gesehen.json", &status, 25);
+    m_gesehenGesperrt = status == json::Lesestatus::Gesperrt;
+    if (!g || !g->IstObjekt()) return;
+    const int heute = Tag();
+    std::vector<std::pair<std::wstring, Gesehen>> liste;
+    for (const auto& [k, v] : g->Eintraege()) {
+        const std::wstring text = v.AlsText();
+        const size_t at = text.rfind(L'@'); // ältere Versionen kannten den Tag noch nicht
+        Gesehen e{text.substr(0, at), at == std::wstring::npos ? heute : _wtoi(text.c_str() + at + 1)};
+        if (e.tag <= 0 || e.tag > heute) e.tag = heute;
+        if (heute - e.tag <= kTage) liste.emplace_back(k, std::move(e));
+    }
+    if (liste.size() > kHoechstens) {
+        std::nth_element(liste.begin(), liste.begin() + kHoechstens, liste.end(),
+                         [](const auto& x, const auto& y) { return x.second.tag > y.second.tag; });
+        liste.resize(kHoechstens);
+    }
+    m_gesehen.insert(std::make_move_iterator(liste.begin()), std::make_move_iterator(liste.end()));
+}
+
+std::wstring WatchdogEngine::InhaltsSumme(const std::wstring& pfad) {
+    WIN32_FILE_ATTRIBUTE_DATA f{};
+    if (!GetFileAttributesExW(pfad.c_str(), GetFileExInfoStandard, &f) || f.nFileSizeHigh || f.nFileSizeLow >= (200u << 20)) return {};
+    const std::wstring stand = DateiStand(pfad), klein = Klein(pfad);
+    if (auto it = m_inhalte.find(klein); it != m_inhalte.end() && it->second.first == stand) return it->second.second;
+    if (m_inhalte.size() > 500) m_inhalte.clear();
+    const std::wstring sha = Sha256(pfad);
+    if (!sha.empty()) m_inhalte[klein] = {stand, sha};
+    return sha;
+}
 
 bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel, const std::wstring& pfad, bool merken) {
     std::lock_guard lock(m_gemeldetMutex);
     if (!m_gemeldet.insert(schluessel).second) return false;
     if (!merken) return true;
     const std::wstring stand = DateiStand(pfad);
+    const int heute = Tag();
     auto it = m_gesehen.find(schluessel);
-    if (it != m_gesehen.end() && it->second == stand) return false;
-    m_gesehen[schluessel] = stand;
+    if (it != m_gesehen.end() && it->second.stand == stand) {
+        if (heute - it->second.tag > 30) { // ab und zu auffrischen, damit Genutztes nicht vergessen wird
+            it->second.tag = heute;
+            GesehenSpeichern();
+        }
+        return false;
+    }
+    m_gesehen[schluessel] = {stand, heute};
     GesehenSpeichern();
     return true;
 }
@@ -402,7 +444,7 @@ bool WatchdogEngine::ErstmalsGemeldet(const std::wstring& schluessel, const std:
 void WatchdogEngine::GesehenSpeichern() const {
     if (m_gesehenGesperrt) return; // war beim Start nicht lesbar: den alten Stand nicht überschreiben
     json::Wert o = json::Wert::Objekt();
-    for (const auto& [k, v] : m_gesehen) o.Setzen(k, json::Wert::Text(v));
+    for (const auto& [k, v] : m_gesehen) o.Setzen(k, json::Wert::Text(v.stand + L"@" + std::to_wstring(v.tag)));
     json::DateiSchreiben(DatenOrdner() + L"\\gesehen.json", o);
 }
 
@@ -437,9 +479,9 @@ void WatchdogEngine::GemeldeteZuruecksetzen() {
 }
 
 bool WatchdogEngine::IstSystemPfad(const std::wstring& pfadKlein) const {
-    // Alles unter C:\Windows gilt als System – außer temporären Ordnern.
+    // C:\Windows gilt als System – außer temporären Ordnern und Stellen, an denen jedes Programm etwas ablegen darf.
     // Store-Apps (Program Files\WindowsApps) sind paketsigniert und nur von TrustedInstaller beschreibbar.
-    if (BeginntMit(pfadKlein, m_windowsOrdnerKlein)) return !Enthaelt(pfadKlein, L"\\temp\\");
+    if (BeginntMit(pfadKlein, m_windowsOrdnerKlein)) return !Enthaelt(pfadKlein, L"\\temp\\") && GeschuetzterOrt(pfadKlein);
     return !m_windowsAppsKlein.empty() && BeginntMit(pfadKlein, m_windowsAppsKlein);
 }
 
@@ -728,6 +770,8 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             if (!istOrdner) e.detail += L"  ·  Befehl: " + wert;
             e.pfad = ziel;
             e.signatur = SignaturPruefen(ziel);
+            // Signierte Programme sind meist Installationen oder Updates. Windows-Werkzeuge wie cmd.exe nie: da zählt der Befehl.
+            e.dringend = !e.signatur.IstSigniert() || BeginntMit(zielKlein, m_windowsOrdnerKlein);
             Melden(std::move(e));
         }
         for (const auto& [name, wert] : alt) {
@@ -1091,14 +1135,13 @@ void WatchdogEngine::KnochenBewachen() {
 }
 
 void WatchdogEngine::DownloadsSchnueffeln() {
-    constexpr ULONGLONG kOffen = 1ULL << 63;
     PWSTR p = nullptr;
     std::wstring ordner;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &p))) ordner = p;
     CoTaskMemFree(p);
     if (ordner.empty()) return;
 
-    std::unordered_map<std::wstring, ULONGLONG> jetzt;
+    std::unordered_map<std::wstring, DownloadStand> jetzt;
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileExW((ordner + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -1110,20 +1153,26 @@ void WatchdogEngine::DownloadsSchnueffeln() {
         for (const wchar_t* e : {L".crdownload", L".part", L".partial", L".tmp", L".download", L".opdownload"})
             if (klein.size() >= wcslen(e) && klein.compare(klein.size() - wcslen(e), std::wstring::npos, e) == 0) unfertig = true;
         if (unfertig) continue;
-        const ULONGLONG groesse = (static_cast<ULONGLONG>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        DownloadStand stand;
+        stand.groesse = (static_cast<ULONGLONG>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+        stand.zeit = (static_cast<ULONGLONG>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
         const auto alt = m_downloads.find(name);
-        if (!m_downloadsBekannt || (alt != m_downloads.end() && !(alt->second & kOffen))) {
-            jetzt[name] = groesse; // schon bekannt
+        const bool gleich = alt != m_downloads.end() && alt->second.groesse == stand.groesse && alt->second.zeit == stand.zeit;
+        if (!m_downloadsBekannt || (gleich && !alt->second.offen)) {
+            jetzt[name] = stand; // schon bekannt
             continue;
         }
-        // Neu: erst beschnuppern, wenn die Größe stillsteht und niemand mehr schreibt
-        jetzt[name] = groesse | kOffen;
-        if (alt == m_downloads.end() || (alt->second & ~kOffen) != groesse || groesse == 0) continue;
+        // Neu oder überschrieben: erst beschnuppern, wenn die Datei stillsteht und niemand mehr schreibt
+        stand.offen = true;
+        stand.ersetzt = alt != m_downloads.end() && (alt->second.ersetzt || !alt->second.offen);
+        jetzt[name] = stand;
+        if (!gleich || stand.groesse == 0) continue;
         const std::wstring pfad = ordner + L"\\" + name;
         HANDLE h = CreateFileW(pfad.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) continue;
         CloseHandle(h);
-        jetzt[name] = groesse;
+        const bool ersetzt = stand.ersetzt;
+        jetzt[name] = {stand.groesse, stand.zeit};
 
         const Befund b = Beschnuppern(pfad, false);
         if (b.stufe == 0 || m_whitelist.IstVertraut(pfad)) continue;
@@ -1131,7 +1180,7 @@ void WatchdogEngine::DownloadsSchnueffeln() {
         e.kategorie = Kategorie::System;
         e.schwere = b.stufe == 2 ? Schwere::Alarm : Schwere::Warnung;
         e.titel = L"Download: " + name + (b.stufe == 2 ? L" – nicht öffnen!" : L" riecht komisch");
-        e.detail = b.gruende.front() + L"  ·  " + b.herkunft;
+        e.detail = (ersetzt ? L"Diese Datei wurde nachträglich ersetzt  ·  " : L"") + b.gruende.front() + L"  ·  " + b.herkunft;
         e.pfad = pfad;
         e.signatur = SignaturPruefen(pfad);
         Melden(std::move(e));
@@ -1160,6 +1209,8 @@ bool WatchdogEngine::VeraenderungMelden(const std::wstring& pfad, DWORD pid, Kat
         Ereignis e;
         e.kategorie = k;
         e.schwere = still ? Schwere::Info : Schwere::Alarm;
+        e.dringend = false;
+        e.gruppe = L"verändert|" + Klein(pfad) + L"|" + DateiStand(pfad);
         e.titel = L"Vertrautes Programm wurde verändert: " + DateiName(pfad);
         e.detail = L"Der Inhalt passt nicht mehr zur gespeicherten Prüfsumme. Nur erneut vertrauen, wenn du es selbst aktualisiert hast.";
         e.pfad = pfad;
@@ -1242,9 +1293,12 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
     if (VeraenderungMelden(pfad, pid, Kategorie::Prozess)) return true;
 
     const bool temp = Enthaelt(klein, L"\\temp\\");
-    const bool kritisch = temp || Enthaelt(klein, L"\\downloads\\") || Enthaelt(klein, L"\\appdata\\roaming\\");
+    const bool sammelordner = temp || Enthaelt(klein, L"\\downloads\\") || Enthaelt(klein, L"\\appdata\\roaming\\");
     const SignaturInfo sig = SignaturPruefen(pfad);
     const bool signiert = sig.IstSigniert();
+    // Geschützte Windows-Dateien kommen hier nie an: Unsigniertes in C:\Windows liegt also dort, wo jeder schreiben darf
+    const bool offenesWindows = !sammelordner && !signiert && BeginntMit(klein, m_windowsOrdnerKlein);
+    const bool kritisch = sammelordner || offenesWindows;
     const bool unklar = sig.status == SignaturStatus::Unbekannt;
     if (!kritisch && signiert) return true; // signiert und aus normalem Ort: kein Grund zu knurren
 
@@ -1259,11 +1313,11 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
     // Jede .exe nur einmal pro Sitzung melden (verhindert Spam bei Build-Tools u. Ä.)
     // Warnungen nur einmal überhaupt, Alarme einmal pro Sitzung
     std::wstring schluessel = klein;
-    if (temp && !signiert && !unklar) {
-        // Installer entpacken dieselbe Datei jedes Mal in einen neuen Zufallsordner: am Inhalt wiedererkennen
-        WIN32_FILE_ATTRIBUTE_DATA f{};
-        if (GetFileAttributesExW(pfad.c_str(), GetFileExInfoStandard, &f) && !f.nFileSizeHigh && f.nFileSizeLow < (200u << 20))
-            if (const std::wstring sha = Sha256(pfad); !sha.empty()) schluessel = L"inhalt|" + Klein(exeName) + L"|" + sha;
+    std::wstring gruppe;
+    if (kritisch && !signiert && !unklar) {
+        // Am Inhalt wiedererkennen: Installer entpacken dieselbe Datei jedes Mal in einen neuen Zufallsordner,
+        // und umgekehrt soll ein anderer Inhalt am selben Ort wieder auffallen
+        if (const std::wstring sha = InhaltsSumme(pfad); !sha.empty()) schluessel = gruppe = L"inhalt|" + Klein(exeName) + L"|" + sha;
     }
     if (!ErstmalsGemeldet((unklar ? L"unklar|" : vonClaude ? L"devproz|" : L"proz|") + schluessel, pfad,
                           !vonClaude && !(kritisch && !signiert)))
@@ -1277,6 +1331,8 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
     e.ursache = p.herkunft.ursache;
     e.kette = p.herkunft.kette;
     e.signatur = sig;
+    e.gruppe = gruppe;
+    e.dringend = offenesWindows; // Installer lösen oft viele Funde auf einmal aus: die übrigen werden gebündelt gemeldet
     if (unklar && weg && !laeuft) {
         e.schwere = Schwere::Info;
         e.titel = L"Kurz gestartet und schon wieder weg: " + exeName;
@@ -1290,7 +1346,8 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
     } else if (kritisch && !signiert) {
         e.schwere = Schwere::Alarm;
         e.titel = L"Unsigniertes Programm aus kritischem Ordner gestartet: " + exeName;
-        e.detail = L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
+        e.detail = offenesWindows ? L"Liegt in einem Windows-Ordner, in den jedes Programm schreiben darf. Dort gehört so etwas nicht hin."
+                                  : L"Ausführung aus Temp, Downloads oder AppData\\Roaming ohne gültige Signatur.";
     } else if (kritisch) {
         const bool nurAppData = !temp && !Enthaelt(klein, L"\\downloads\\");
         // Microsoft-Updates entpacken sich ständig in neue Temp-Ordner
@@ -1324,6 +1381,7 @@ bool IstLokalV4(const BYTE* b) {
     if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;          // 172.16/12
     if (b[0] == 192 && b[1] == 168) return true;                       // 192.168/16
     if (b[0] == 169 && b[1] == 254) return true;                       // Link-Local
+    if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;         // 100.64/10: Tailscale & Co., nicht aus dem Internet erreichbar
     if (b[0] >= 224) return true;                                      // Multicast / reserviert
     return false;
 }
@@ -1434,9 +1492,7 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
 
     // Lauschende Ports
     std::vector<Lauscher> lauscher;
-    std::set<DWORD> lauschPids;
     for (const auto& [port, pid] : offen) {
-        lauschPids.insert(pid);
         Lauscher l;
         l.pid = pid;
         l.port = port;

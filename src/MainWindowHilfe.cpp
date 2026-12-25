@@ -97,7 +97,7 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
         {HundZustand::Aufmerksam, false, L"Aufmerksam (Knurren)", L"Etwas Unbekanntes, zum Beispiel ein unsigniertes Programm. Kurz ansehen."},
         {HundZustand::Alarm, false, L"Alarm (Bellen)", L"Neuer Autostart oder Unsigniertes aus Temp/Downloads. Bitte prüfen."},
         {HundZustand::Alarm, true, L"Zuschnappen", L"Du hast etwas weggeräumt, beendet oder in Quarantäne geschickt."},
-        {HundZustand::Schlafend, false, L"Schlafend", L"Die Überwachung ist pausiert."},
+        {HundZustand::Schlafend, false, L"Schlafend", L"Die Überwachung ist pausiert. Nach der gewählten Zeit wacht er von selbst auf."},
     };
     for (const auto& z : zustaende) {
         RectF r(x0, y, b, S(66));
@@ -124,7 +124,8 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
             L"Vertrauen (Whitelist) – du kennst das Programm. Ändert sich die Datei, meldet er sich wieder.",
             L"Beenden – stoppt den laufenden Prozess (nicht Gespeichertes geht verloren).",
             L"Quarantäne – sperrt die Datei weg. Unter „Einstellungen“ holst du sie zurück.",
-            L"Gesehen – Fund abhaken, ohne etwas zu ändern."});
+            L"Gesehen – Fund abhaken, ohne etwas zu ändern.",
+            L"„5×“ an einem Fund heißt: fünfmal gemeldet. Ähnliches fasst er zusammen, statt jedes Mal zu bellen."});
 
     ueberschrift(L"Tipp für Dev-, Mod- und Spieleordner");
     absatz({L"Selbst gebaute Programme und Mods sind meist unsigniert. Trage deren Ordner unter",

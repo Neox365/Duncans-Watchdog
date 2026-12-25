@@ -41,7 +41,9 @@ void MainWindow::StatusZeichnen(Graphics& g, float breite, float hoehe) {
     uint32_t farbeLage = farbe::Sicher;
     if (pausiert) {
         titel = L"Überwachung pausiert";
-        erklaerung = L"Gerade wird nichts geprüft.";
+        const std::wstring ende = PauseEnde();
+        erklaerung = ende.empty() ? std::wstring(L"Gerade wird nichts geprüft. Das bleibt so, bis du ihn weckst.")
+                                 : L"B" + ende.substr(1) + L" wird nichts geprüft. Dann wacht er von selbst auf.";
         farbeLage = farbe::Schlafend;
     } else if (alarme) {
         titel = L"Handlung nötig";

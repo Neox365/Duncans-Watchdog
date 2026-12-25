@@ -7,6 +7,10 @@
 #include <wincrypt.h>
 
 #include <vector>
+#include <aclapi.h>
+#include <sddl.h>
+#include <mutex>
+#include <unordered_set>
 
 namespace wd {
 
@@ -309,6 +313,77 @@ std::wstring KnochenPruefen() {
         if (stand == 2) return std::wstring(name) + L" wurde verändert";
     }
     return {};
+}
+
+// ---------------------------------------------------------------------------
+// Geschützte Orte
+// ---------------------------------------------------------------------------
+namespace {
+
+// Gehört das Objekt Windows bzw. den Administratoren, und darf dieser (normale) Benutzer es nicht verändern?
+// Der Besitzer zählt mit: Wer eine Datei selbst angelegt hat, kann die Rechte so setzen, dass sie nur geschützt aussieht.
+DWORD RechtePruefen(const std::wstring& pfad, DWORD schreibrechte, bool& geschuetzt) {
+    geschuetzt = false;
+    static const PSID trustedInstaller = [] {
+        PSID s = nullptr;
+        ConvertStringSidToSidW(L"S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", &s);
+        return s;
+    }();
+    static const HANDLE marke = [] {
+        HANDLE prozess = nullptr, kopie = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &prozess)) {
+            if (!DuplicateToken(prozess, SecurityImpersonation, &kopie)) kopie = nullptr;
+            CloseHandle(prozess);
+        }
+        return kopie;
+    }();
+    PSID besitzer = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const DWORD r = GetNamedSecurityInfoW(pfad.c_str(), SE_FILE_OBJECT,
+                                          OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                          &besitzer, nullptr, nullptr, nullptr, &sd);
+    if (r != ERROR_SUCCESS) return r;
+    if (marke && besitzer &&
+        (IsWellKnownSid(besitzer, WinLocalSystemSid) || IsWellKnownSid(besitzer, WinBuiltinAdministratorsSid) ||
+         (trustedInstaller && EqualSid(besitzer, trustedInstaller)))) {
+        GENERIC_MAPPING karte{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        PRIVILEGE_SET privilegien{};
+        DWORD n = sizeof(privilegien), erlaubt = 0;
+        BOOL ok = FALSE;
+        if (AccessCheck(sd, marke, MAXIMUM_ALLOWED, &karte, &privilegien, &n, &erlaubt, &ok))
+            geschuetzt = !ok || !(erlaubt & (schreibrechte | WRITE_DAC | WRITE_OWNER));
+    }
+    LocalFree(sd);
+    return ERROR_SUCCESS;
+}
+
+} // namespace
+
+bool GeschuetzterOrt(const std::wstring& pfad) {
+    static std::mutex mutex;
+    static std::unordered_set<std::wstring> bekannt; // nur "geschützt": das kann ein normales Programm nicht mehr ändern
+    {
+        std::lock_guard lock(mutex);
+        if (bekannt.contains(pfad)) return true;
+    }
+    bool datei = false, ordner = false;
+    const DWORD r = RechtePruefen(pfad, FILE_WRITE_DATA | FILE_APPEND_DATA, datei);
+    if (r == ERROR_SUCCESS && !datei) return false;
+
+    // Fehlt die Datei schon oder sind ihre Rechte nicht lesbar, entscheidet der nächste vorhandene Ordner darüber
+    std::wstring o = OrdnerVon(pfad);
+    while (o.size() > 3) {
+        const DWORD f = RechtePruefen(o, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_DELETE_CHILD, ordner);
+        if (f != ERROR_FILE_NOT_FOUND && f != ERROR_PATH_NOT_FOUND) break;
+        o = OrdnerVon(o);
+    }
+    if (r != ERROR_SUCCESS) return ordner;
+    if (ordner) { // Datei und Ordner geschützt: niemand kann sie unbemerkt austauschen
+        std::lock_guard lock(mutex);
+        if (bekannt.size() > 5000) bekannt.clear();
+        bekannt.insert(pfad);
+    }
+    return true;
 }
 
 } // namespace wd

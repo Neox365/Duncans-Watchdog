@@ -240,7 +240,7 @@ void MainWindow::DetailsZeichnen(Graphics& g, float breite, float hoehe) {
         {L"Startkette", d.e.kette},
         {L"Gestartet von", d.e.eltern},
         {L"SHA-256", m_detailLaeuft ? std::wstring(L"wird berechnet …") : d.sha},
-        {L"Gefunden", ZeitText(d.e.zeit, true)},
+        {L"Gefunden", d.e.anzahl > 1 ? std::to_wstring(d.e.anzahl) + L"-mal, zuletzt " + ZeitText(d.e.zeit, true) : ZeitText(d.e.zeit, true)},
     };
     const float b = std::min(S(860), breite - S(60)), h = S(160) + S(30) * static_cast<float>(std::size(zeilen));
     RectF karte((breite - b) / 2, (hoehe - h) / 2, b, h);

@@ -55,8 +55,8 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 
 ## Bedienung
 
-- **X** schließt das Fenster in den System-Tray. Rechtsklick auf das Hunde-Symbol: *Wachhund öffnen*, *Überwachung pausieren/fortsetzen*, *Beenden*.
-- Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar).
+- **X** schließt das Fenster in den System-Tray. Rechtsklick auf das Hunde-Symbol: *Wachhund öffnen*, *Überwachung pausieren* (15 Minuten, 1 Stunde, bis morgen früh oder bis zum Wecken), *Beenden*. Eine Pause ohne Ende bringt sich in Erinnerung.
+- Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar). Dringendes meldet er sofort, Ähnliches zusammengefasst höchstens alle fünf Minuten.
 - **Status** (Startbild): Gesamtlage, die drei Wächter und die offenen Funde auf einen Blick.
 - **Bei VirusTotal nachschlagen** (in den Details eines Fundes): öffnet im Browser die Suche nach der SHA-256. Die Datei wird nicht hochgeladen; nur beim Klick geht die Prüfsumme an VirusTotal.
 - **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.

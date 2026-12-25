@@ -33,6 +33,9 @@ inline constexpr UINT_PTR kTimerSchnueffeln = 6;
 inline constexpr UINT kMenueOeffnen = 1001;
 inline constexpr UINT kMenuePause   = 1002;
 inline constexpr UINT kMenueBeenden = 1003;
+inline constexpr UINT kMenuePause15 = 1004;
+inline constexpr UINT kMenuePause60 = 1005;
+inline constexpr UINT kMenuePauseMorgen = 1006;
 inline constexpr UINT WM_APP_TAB    = WM_APP + 5; // wParam = Tab-Index (für Tests/Automatisierung)
 inline constexpr size_t kMaxEreignisse = 500;
 inline constexpr int kRundgangSeiten = 4;

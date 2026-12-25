@@ -175,7 +175,26 @@ private:
     void AutostartListeLaden();
     void ZustandAktualisieren();
     HundZustand ZustandBerechnen() const;
-    void PauseSetzen(bool pausiert);
+    void PauseSetzen(bool pausiert, long long bis = 0); // bis = Sekunden seit 1970, 0 = bis zum Fortsetzen
+    void PauseMenue();                 // fragt am Mauszeiger, wie lange
+    void PauseBefehl(UINT menuePunkt);
+    void PauseSchritt();               // jede Sekunde: Pause beenden oder an sie erinnern
+    static bool PauseVorbei(long long bis);
+    std::wstring PauseEnde() const;    // "bis 15:30 Uhr" – leer ohne Ende
+    std::wstring m_pauseText;          // zuletzt angezeigtes Ende
+    ULONGLONG m_pauseErinnerung = 0;   // Zeitpunkt der nächsten Erinnerung (GetTickCount64)
+
+    // Gewöhnliche Alarme werden gebündelt: kurz sammeln, dann höchstens alle fünf Minuten ein Hinweis.
+    // Dringendes (Ereignis::dringend) meldet sich immer sofort.
+    struct WartenderAlarm { std::wstring gruppe, titel, pfad; };
+    void AlarmVormerken(const Ereignis& e);
+    void AlarmeBuendeln();             // jede Sekunde
+    void GemeldeteLaden();
+    void GemeldeteSpeichern() const;
+    std::vector<WartenderAlarm> m_wartendeAlarme;
+    ULONGLONG m_alarmFrei = 0;         // ab dann darf der nächste gebündelte Hinweis erscheinen
+    std::map<std::wstring, long long> m_alarmGemeldet; // Gruppe -> wann zuletzt gemeldet (data/gemeldet.json)
+    void FundEinsortieren(Ereignis e); // fasst Funde zum selben Programm zu einer Karte zusammen
     void VertrauenHinzufuegen(const std::wstring& pfad);
     void DateiVertrauen(const std::wstring& pfad);
     void WhitelistAufraeumen();
