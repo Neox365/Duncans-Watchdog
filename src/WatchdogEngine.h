@@ -59,6 +59,8 @@ struct Ereignis {
     std::wstring gruppe;   // gleicher Inhalt an wechselnden Orten: wird zu einem Fund zusammengefasst
     int anzahl = 1;        // so oft gemeldet
     int auch = -1;         // zweite Kategorie desselben Programms (etwa Prozess und Netzwerk), -1 = keine
+    bool nurBefehl = false; // auffällig ist der Befehl, nicht das Programm: Vertrauen oder Wegsperren wäre falsch
+    std::wstring befehl;    // Befehlszeile dazu (wird nie auf die Festplatte geschrieben)
     bool dringend = true;  // false: darf gebündelt gemeldet werden statt sofort
 };
 
@@ -197,6 +199,9 @@ private:
         int versuche = 0;
     };
     bool StartBewerten(const Startpruefung& p, bool letzterVersuch);
+    bool HatClaudeAlsVorfahr(const Herkunft& herkunft) const;
+    bool VomVertrautenInstaller(const Startpruefung& p) const;
+    void BefehlPruefen(DWORD pid, const std::wstring& exeName, const std::wstring& pfad, DWORD elternPid, const Herkunft& herkunft);
     void NachpruefenSchritt();
     std::vector<Startpruefung> m_nachpruefen;              // gerade nicht lesbar; nur im Prozess-Thread
     std::unordered_map<std::wstring, int> m_geraetUnklar;  // wie oft schon nicht lesbar; nur im Prozess-Thread

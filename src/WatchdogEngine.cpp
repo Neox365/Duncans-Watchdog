@@ -7,6 +7,7 @@
 #include "Hash.h"
 #include "Log.h"
 #include "Verstecke.h"
+#include "Befehle.h"
 #include "Wachposten.h"
 #include "Schnueffler.h"
 #include "WhitelistManager.h"
@@ -1247,20 +1248,13 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
         m_startZaehler.fetch_add(1);
         if (m_starts.size() > 500) m_starts.pop_back();
     }
+    BefehlPruefen(pid, exeName, pfad, elternPid, herkunft); // auch und gerade bei Windows-Werkzeugen
     if (pfad.empty() || IstSystemPfad(klein)) return;
 
     // Entwicklermodus: steckt ein echtes, von Anthropic signiertes Claude in der Elternkette?
     bool vonClaude = false;
     if (m_entwicklermodus.load()) {
-        for (DWORD vorfahr : herkunft.vorfahren) {
-            const std::wstring p = ProzessPfad(vorfahr);
-            if (Klein(DateiName(p)) != L"claude.exe") continue;
-            const SignaturInfo s = SignaturPruefen(p);
-            if (s.IstSigniert() && s.herausgeber == L"Anthropic, PBC") {
-                vonClaude = true;
-                break;
-            }
-        }
+        vonClaude = HatClaudeAlsVorfahr(herkunft);
         std::lock_guard lock(m_vonClaudeMutex);
         if (vonClaude) m_vonClaude.insert(klein);
         else m_vonClaude.erase(klein);
@@ -1269,6 +1263,60 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
     Startpruefung p{pid, exeName, pfad, ProzessPfad(elternPid), herkunft, vonClaude};
     // Frisch entpackte Dateien sind oft noch gesperrt: dann in den nächsten Runden noch einmal ansehen
     if (!StartBewerten(p, false) && m_nachpruefen.size() < 200) m_nachpruefen.push_back(std::move(p));
+}
+
+bool WatchdogEngine::HatClaudeAlsVorfahr(const Herkunft& herkunft) const {
+    for (DWORD vorfahr : herkunft.vorfahren) {
+        const std::wstring p = ProzessPfad(vorfahr);
+        if (Klein(DateiName(p)) != L"claude.exe") continue;
+        const SignaturInfo s = SignaturPruefen(p);
+        if (s.IstSigniert() && s.herausgeber == L"Anthropic, PBC") return true;
+    }
+    return false;
+}
+
+// Hat ein vertrautes Programm das in seinen eigenen Installer-Zwischenordner entpackt (NSIS: ns….tmp, Inno: is-….tmp)?
+// Konsolen und Skript-Programme zählen nicht: hinter ihnen kann jeder stecken, auch wenn sie selbst vertraut sind.
+bool WatchdogEngine::VomVertrautenInstaller(const Startpruefung& p) const {
+    const std::wstring ordner = Klein(OrdnerVon(LangerPfad(p.pfad)));
+    const std::wstring name = DateiName(ordner);
+    if (!Enthaelt(ordner, L"\\temp\\") || name.size() < 6 || name.compare(name.size() - 4, 4, L".tmp") != 0 ||
+        (!BeginntMit(name, L"ns") && !BeginntMit(name, L"is-")))
+        return false;
+    const std::wstring eltern = Klein(p.eltern);
+    if (eltern.empty() || IstSystemPfad(eltern)) return false;
+    const std::wstring wer = DateiName(eltern);
+    for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"python3.exe",
+                             L"pythonw.exe", L"node.exe", L"electron.exe", L"wscript.exe", L"cscript.exe"})
+        if (wer == k) return false;
+    return m_whitelist.IstVertraut(p.eltern);
+}
+
+void WatchdogEngine::BefehlPruefen(DWORD pid, const std::wstring& exeName, const std::wstring& pfad, DWORD elternPid,
+                                   const Herkunft& herkunft) {
+    const Befehlsbefund b = BefehlBeurteilen(exeName, herkunft.befehl);
+    if (b.stufe == 0) return;
+    const bool still = m_entwicklermodus.load() && HatClaudeAlsVorfahr(herkunft);
+    if (still && b.stufe < 2) return;
+    const std::wstring schluessel = (still ? L"devbefehl|" : L"befehl|") + BefehlsKennung(exeName, herkunft.befehl);
+    if (!ErstmalsGemeldet(schluessel, pfad, !still && b.stufe < 2)) return;
+
+    Ereignis e;
+    e.kategorie = Kategorie::Prozess;
+    e.schwere = still ? Schwere::Info : b.stufe == 2 ? Schwere::Alarm : Schwere::Warnung;
+    e.titel = L"Verdächtiger Befehl: " + exeName;
+    e.detail = b.grund + (still ? L" Von Claude gestartet (Entwicklermodus)." : L"");
+    e.pfad = pfad;
+    e.pid = pid;
+    e.nurBefehl = true;
+    e.befehl = herkunft.befehl.substr(0, 4000);
+    for (wchar_t& c : e.befehl)
+        if (c < L' ') c = L' ';
+    e.eltern = ProzessPfad(elternPid);
+    e.ursache = herkunft.ursache;
+    e.kette = herkunft.kette;
+    if (!pfad.empty()) e.signatur = SignaturPruefen(pfad);
+    Melden(std::move(e));
 }
 
 void WatchdogEngine::NachpruefenSchritt() {
@@ -1361,6 +1409,11 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
         e.titel = L"Unsignierter Prozess gestartet: " + exeName;
         e.detail = sig.status == SignaturStatus::Ungueltig ? L"Die digitale Signatur ist ungültig oder nicht vertrauenswürdig."
                                                            : L"Die Datei besitzt keine digitale Signatur.";
+    }
+    // Updates vertrauter Programme entpacken Helfer in immer neue Zufallsordner – Vertrauen würde da nie halten
+    if (e.schwere != Schwere::Info && sig.status != SignaturStatus::Ungueltig && VomVertrautenInstaller(p)) {
+        e.schwere = Schwere::Info;
+        e.detail += L" Gehört zur Installation von " + DateiName(p.eltern) + L", dem du vertraust.";
     }
     // Eine ungültige Signatur bleibt auch im Entwicklermodus auffällig
     if (vonClaude && sig.status != SignaturStatus::Ungueltig) {

@@ -194,11 +194,11 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
     float knopfLinks = Knopf(g, rechts, zeile1 - S(3), L"Gesehen", Sekundaer, Aktion::Gesehen, e.id) - S(8);
     if (e.pid && e.kategorie != Kategorie::Autostart && m_engine.ProzessLaeuft(e.pid))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
-    if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info)
+    if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info)
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
-    if (!e.vertraut && e.schwere != Schwere::Info && QuarantaeneErlaubt(e.pfad))
+    if (!e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && QuarantaeneErlaubt(e.pfad))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Quarantäne", Gefahr, Aktion::InQuarantaene, e.id, 0, e.pfad) - S(8);
-    if (!e.pfad.empty() && !e.vertraut && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
+    if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, e.id, 0,
                            OrdnerVon(e.pfad)) - S(8);
     if (e.autostartOrt >= 0) {
@@ -242,7 +242,7 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
     const std::wstring urteil = Einschaetzung(e);
     const uint32_t urteilFarbe = BeginntMit(urteil, L"Ernst") ? farbe::Alarm : BeginntMit(urteil, L"Kurz") ? farbe::Warnung : farbe::Sicher;
     Text(g, urteil, m_schrift.badge.get(), urteilFarbe, RectF(x0, karte.Y + S(116), tb, S(18)));
-    if (!e.ursache.empty())
+    if (!e.ursache.empty() && !e.nurBefehl) // beim Befehl ist der Grund wichtiger als der Auslöser
         Text(g, L"Warum: " + e.ursache, m_schrift.klein.get(), farbe::Akzent, RectF(x0, y, tb, S(18)));
     else if (!e.detail.empty())
         Text(g, e.detail, m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, tb, S(18)));

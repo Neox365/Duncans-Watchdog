@@ -813,7 +813,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::WhitelistEntfernen:
         if (m_whitelist.Entfernen(b.text)) {
             for (auto& e : m_ereignisse)
-                if (!e.pfad.empty()) e.vertraut = m_whitelist.IstVertraut(e.pfad);
+                if (!e.pfad.empty() && !e.nurBefehl) e.vertraut = m_whitelist.IstVertraut(e.pfad);
             m_engine.NetzwerkJetztAktualisieren();
             ZustandAktualisieren();
             VerlaufSpeichern();
@@ -832,7 +832,7 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
     if (!pfad.empty()) m_whitelist.ProgrammHinzufuegen(pfad);
     // Alle passenden Funde als vertraut markieren – sie zählen nicht mehr zur Stimmung
     for (auto& e : m_ereignisse)
-        if (!e.pfad.empty() && m_whitelist.IstVertraut(e.pfad)) e.vertraut = true;
+        if (!e.pfad.empty() && !e.nurBefehl && m_whitelist.IstVertraut(e.pfad)) e.vertraut = true;
     m_engine.NetzwerkJetztAktualisieren();
     ZustandAktualisieren();
     VerlaufSpeichern();
@@ -1010,9 +1010,10 @@ void MainWindow::PauseSchritt() {
 // Neue Funde
 // ---------------------------------------------------------------------------
 void MainWindow::FundEinsortieren(Ereignis e) {
-    // Fernzugriff-Alarme bleiben immer eigene Karten und werden nie von einem gewöhnlichen Fund verdrängt
+    // Fernzugriff-Alarme und verdächtige Befehle bleiben immer eigene Karten und werden nie von einem gewöhnlichen Fund verdrängt
     auto buendelbar = [](const Ereignis& x) {
-        return (x.kategorie == Kategorie::Prozess || x.kategorie == Kategorie::Netzwerk) && !BeginntMit(x.titel, L"Fernzugriff");
+        return (x.kategorie == Kategorie::Prozess || x.kategorie == Kategorie::Netzwerk) && !BeginntMit(x.titel, L"Fernzugriff") &&
+               !x.nurBefehl;
     };
     ++m_ereignisseGesamt;
     if (buendelbar(e)) {
@@ -1320,7 +1321,8 @@ void MainWindow::VerlaufLaden() {
         e.gruppe = text(L"gruppe");
         e.anzahl = zahl(L"anzahl", 1, 9999, 1);
         e.auch = zahl(L"auch", 0, 4, -1);
-        e.vertraut = !e.pfad.empty() && m_whitelist.IstVertraut(e.pfad);
+        e.nurBefehl = zahl(L"nurBefehl", 0, 1, 0) == 1;
+        e.vertraut = !e.pfad.empty() && !e.nurBefehl && m_whitelist.IstVertraut(e.pfad);
         m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
     }
     m_ereignisseGesamt = m_ereignisse.size();
@@ -1345,6 +1347,7 @@ void MainWindow::VerlaufSpeichern() const {
         o.Setzen(L"herausgeber", json::Wert::Text(e.signatur.herausgeber));
         if (!e.gruppe.empty()) o.Setzen(L"gruppe", json::Wert::Text(e.gruppe));
         if (e.anzahl > 1) o.Setzen(L"anzahl", json::Wert::Zahl(e.anzahl));
+        if (e.nurBefehl) o.Setzen(L"nurBefehl", json::Wert::Zahl(1)); // den Befehl selbst nie speichern
         if (e.auch >= 0) o.Setzen(L"auch", json::Wert::Zahl(e.auch));
         o.Setzen(L"autostartOrt", json::Wert::Zahl(e.autostartOrt));
         o.Setzen(L"autostartName", json::Wert::Text(e.autostartName));

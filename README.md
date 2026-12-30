@@ -27,6 +27,7 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 ## Worauf er außerdem achtet
 
 - **Fernzugriff:** AnyDesk, TeamViewer, Windows-Remotehilfe, RustDesk, Parsec, VNC u. a. sowie Remotedesktop-Sitzungen. Erkannt wird am Dateinamen, umbenannte Programme rutschen durch.
+- **Verdächtige Befehle:** PowerShell, mshta, certutil, regsvr32, msiexec, vssadmin u. a., wenn sie Code aus dem Internet ausführen, den Defender abschwächen oder Sicherungskopien löschen. Verschlüsselte PowerShell-Befehle liest er mit. Der Befehl selbst steht nur in den Details und wird nie gespeichert. Grenze: In eine schon offene Konsole Getipptes sieht er nicht, und was nach einer halben Sekunde vorbei ist, kann ihm entgehen.
 - **Windows-Schutz:** abgeschalteter Defender-Echtzeitschutz oder Firewall. Neue Defender-Ausnahmen nur, wenn Windows sie ohne Administratorrechte lesen lässt (meist nicht).
 - **Whitelist pflegen:** „Aufräumen“ entfernt Einträge, die es nicht mehr gibt; unsichere vertraute Ordner sind als „Riskant“ markiert.
 - **Fernzugang:** Remotedesktop wird eingeschaltet oder eine neue Netzwerkfreigabe taucht auf.
@@ -112,6 +113,7 @@ src\WatchdogEngine.*       die drei Sensoren, Signaturprüfung, Prozess beenden
 src\Wachposten.*           Fernzugriff, Windows-Schutz, Konten, Zertifikate, Knochen
 src\Verstecke.*            weitere Autostart-Verstecke: RunOnce, Aufgaben, Dienste, IFEO, WMI, Fernzugang
 src\Herkunft.*             wer einen Prozess gestartet hat und warum
+src\Befehle.*              beurteilt Befehlszeilen von PowerShell, mshta & Co.
 src\Geraete.*              Mikrofon- und Kamerazugriffe
 src\Schnueffler.*          Datei beschnuppern: Signatur, Herkunft, Tarnungen
 src\Erklaerung.*           „Ist das schlimm?“ zu jedem Fund

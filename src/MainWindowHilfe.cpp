@@ -112,6 +112,7 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
     ueberschrift(L"Worauf er außerdem achtet");
     absatz({L"Fernzugriff: AnyDesk, TeamViewer, Remotehilfe & Co. Am Telefon gedrängt? Auflegen und beenden.",
             L"Schutz: Defender-Echtzeitschutz und Firewall, neue Konten, Admins und Stammzertifikate.",
+            L"Befehle: PowerShell & Co., die etwas nachladen, den Defender schwächen oder Sicherungen löschen.",
             L"Verstecke: gekaperte Programmstarts und WMI-Autostarts.",
             L"Offene Türen: eingeschalteter Remotedesktop und neue Netzwerkfreigaben.",
             L"Bewachter Knochen (einschalten): Köderdateien gegen Verschlüsselungstrojaner. Er meldet, verhindert aber nicht.",
