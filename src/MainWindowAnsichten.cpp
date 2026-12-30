@@ -198,9 +198,16 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
     if (!e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && QuarantaeneErlaubt(e.pfad))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Quarantäne", Gefahr, Aktion::InQuarantaene, e.id, 0, e.pfad) - S(8);
-    if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
+    // Bei signierten Programmen hält das Vertrauen in den Hersteller besser als das in den Ordner
+    if (!e.vertraut && e.schwere != Schwere::Info && HerstellerZaehlt(e) && e.signatur.IstSigniert() &&
+        WhitelistManager::HerausgeberErlaubt(e.signatur.herausgeber))
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Hersteller vertrauen", Erfolg, Aktion::HerstellerVertrauen, e.id, 0,
+                           e.signatur.herausgeber) - S(8);
+    else if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, e.id, 0,
                            OrdnerVon(e.pfad)) - S(8);
+    if (e.nurBefehl && e.pfad.empty() && m_ablageNummer && GetClipboardSequenceNumber() == m_ablageNummer)
+        knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Zwischenablage leeren", Gefahr, Aktion::ZwischenablageLeeren, e.id) - S(8);
     if (e.autostartOrt >= 0) {
         const bool aktiv = WatchdogEngine::AutostartIstAktiv(e.autostartOrt, e.autostartName);
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), aktiv ? L"Deaktivieren" : L"Wieder aktivieren",
@@ -277,7 +284,7 @@ void MainWindow::NetzwerkZeichnen(Graphics& g, float breite, float hoehe) {
         unter = L"Die Überwachung ist pausiert – die Liste wird nicht aktualisiert.";
         unterFarbe = farbe::Schlafend;
     } else if (!m_engine.SensorAktiv(Sensor::Netzwerk)) {
-        unter = L"Der Netzwerk-Wächter ist ausgeschaltet (Tab „Sensoren & Whitelist“).";
+        unter = L"Der Netzwerk-Wächter ist ausgeschaltet (Tab „Einstellungen“).";
         unterFarbe = farbe::Warnung;
     } else {
         unter = std::to_wstring(m_netz.size()) + (m_netz.size() == 1 ? L" Programm" : L" Programme") + L"  ·  " +
@@ -501,7 +508,7 @@ void MainWindow::AutostartZeichnen(Graphics& g, float breite, float hoehe) {
         if (y > m_listenRect.GetBottom()) break;
         const AutostartEintrag& a = m_autostart[i];
         RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
-        const bool vertraut = !a.ziel.empty() && m_whitelist.IstVertraut(a.ziel);
+        const bool vertraut = !a.ziel.empty() && (m_whitelist.IstVertraut(a.ziel) || m_whitelist.HerausgeberVertraut(a.ziel, a.signatur));
         const uint32_t streifen = !a.aktiv ? farbe::Schlafend
                                 : vertraut || a.signatur.IstSigniert() ? farbe::Sicher : farbe::Warnung;
         RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));
@@ -603,8 +610,10 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
          Aktion::OptionUmschalten, 4},
         {L"Entwicklermodus", L"Was Claude startet, wird nur still notiert. Autostart-Einträge melden sich weiterhin.",
          e.entwicklermodus, Aktion::OptionUmschalten, 5},
+        {L"Zwischenablage-Wächter", L"Warnt, wenn du einen gefährlichen Befehl kopiert hast. Der Inhalt bleibt auf deinem PC und wird nie gespeichert.",
+         e.zwischenablage, Aktion::OptionUmschalten, 6},
     };
-    zeilenKarte(optionen, 6);
+    zeilenKarte(optionen, std::size(optionen));
 
     // --- Dein Hund ------------------------------------------------------------------
     y += S(28);
@@ -643,15 +652,16 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     kr = Knopf(g, kr, y, L"Ordner hinzufügen", Primaer, Aktion::OrdnerHinzufuegen) - S(8);
     Knopf(g, kr, y, L"Aufräumen", Sekundaer, Aktion::WhitelistAufraeumen);
     y += S(36);
-    Text(g, L"Programme in diesen Ordnern und diese Programme lässt der Wachhund stillschweigend passieren. "
+    Text(g, L"Diese Programme, Ordner und Hersteller lässt der Wachhund stillschweigend passieren. "
             L"Windows-Systempfade sind immer vertraut.",
          m_schrift.klein.get(), farbe::TextGedimmt, RectF(x0, y, b, S(20)));
     y += S(30);
 
     auto ordner = m_whitelist.Ordner();
     auto programme = m_whitelist.Programme();
+    const auto hersteller = m_whitelist.Herausgeber();
     const float zh = S(52);
-    size_t n = ordner.size() + programme.size();
+    size_t n = ordner.size() + programme.size() + hersteller.size();
     RectF liste(x0, y, b, n ? zh * static_cast<float>(n) : S(64));
     RundFuellen(g, liste, S(12), GdiFarbe(farbe::Karte));
     if (n == 0) {
@@ -660,18 +670,19 @@ void MainWindow::EinstellungenZeichnen(Graphics& g, float breite, float hoehe) {
     } else {
         Pen trenner(GdiFarbe(farbe::Rahmen), S(1));
         size_t i = 0;
-        auto eintrag = [&](const std::wstring& pfad, bool istOrdner) {
+        auto eintrag = [&](const std::wstring& pfad, bool istOrdner, bool istHersteller = false) {
             float zy = y + zh * static_cast<float>(i);
             if (i > 0) g.DrawLine(&trenner, x0 + S(20), zy, x0 + b - S(20), zy);
             float ax = x0 + S(20);
             const bool riskant = istOrdner && OrdnerRiskant(pfad);
-            float ab = Abzeichen(g, ax, zy + (zh - S(22)) / 2, riskant ? L"Riskant" : istOrdner ? L"Ordner" : L"Programm",
+            float ab = Abzeichen(g, ax, zy + (zh - S(22)) / 2, riskant ? L"Riskant" : istHersteller ? L"Hersteller" : istOrdner ? L"Ordner" : L"Programm",
                                  riskant ? farbe::Warnung : istOrdner ? farbe::Akzent : farbe::Sicher);
             float kl = Knopf(g, x0 + b - S(20), zy + (zh - S(28)) / 2, L"Entfernen", Gefahr, Aktion::WhitelistEntfernen, 0, 0, pfad);
             float tx = ax + std::max(ab, S(84)) + S(12);
             Text(g, pfad, m_schrift.normalText.get(), farbe::Text, RectF(tx, zy, kl - S(12) - tx, zh), true);
             ++i;
         };
+        for (const auto& h : hersteller) eintrag(h, false, true);
         for (const auto& o : ordner) eintrag(o, true);
         for (const auto& p : programme) eintrag(p, false);
     }

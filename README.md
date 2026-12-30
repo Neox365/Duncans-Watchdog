@@ -28,7 +28,9 @@ Die Signaturprüfung läuft ohne Netzwerkzugriff (`WTD_CACHE_ONLY_URL_RETRIEVAL`
 
 - **Fernzugriff:** AnyDesk, TeamViewer, Windows-Remotehilfe, RustDesk, Parsec, VNC u. a. sowie Remotedesktop-Sitzungen. Erkannt wird am Dateinamen, umbenannte Programme rutschen durch.
 - **Verdächtige Befehle:** PowerShell, mshta, certutil, regsvr32, msiexec, vssadmin u. a., wenn sie Code aus dem Internet ausführen, den Defender abschwächen oder Sicherungskopien löschen. Verschlüsselte PowerShell-Befehle liest er mit. Der Befehl selbst steht nur in den Details und wird nie gespeichert. Grenze: In eine schon offene Konsole Getipptes sieht er nicht, und was nach einer halben Sekunde vorbei ist, kann ihm entgehen.
+- **Zwischenablage:** warnt, wenn ein kopierter Text einen Angriffsbefehl enthält („Drücke Win+R und füge das ein“), also noch vor dem Einfügen. Mit „Zwischenablage leeren“ ist er weg. Geprüft wird nur im Arbeitsspeicher, gespeichert wird der Inhalt nie. Einträge, die Passwortmanager als geheim kennzeichnen, liest er nicht. Auch bekannte Installationsbefehle nach diesem Muster (laden und sofort ausführen) lösen die Warnung aus. Abschaltbar unter *Einstellungen*.
 - **Windows-Schutz:** abgeschalteter Defender-Echtzeitschutz oder Firewall. Neue Defender-Ausnahmen nur, wenn Windows sie ohne Administratorrechte lesen lässt (meist nicht).
+- **Hersteller vertrauen:** gilt für alle gültig signierten Programme eines Herstellers, in jedem Ordner und auch nach Updates. Fernzugriff, verdächtige Befehle, gekaperte Programmstarts und getarnte Downloads meldet er trotzdem. Nicht möglich für Microsoft und SignPath (signieren zu viel Verschiedenes); Skript-Programme wie `python.exe` oder `node.exe` sind ausgenommen. Grenze: Lädt ein vertrautes Programm eine untergeschobene DLL, fällt das nicht auf.
 - **Whitelist pflegen:** „Aufräumen“ entfernt Einträge, die es nicht mehr gibt; unsichere vertraute Ordner sind als „Riskant“ markiert.
 - **Fernzugang:** Remotedesktop wird eingeschaltet oder eine neue Netzwerkfreigabe taucht auf.
 - **Konten und Zertifikate:** neue Benutzer, neue Administratoren, neue Stammzertifikate.
@@ -60,7 +62,7 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - Bei Alarmen erscheint eine Windows-Benachrichtigung (abschaltbar). Dringendes meldet er sofort, Ähnliches zusammengefasst höchstens alle fünf Minuten.
 - **Status** (Startbild): Gesamtlage, die drei Wächter und die offenen Funde auf einen Blick.
 - **Bei VirusTotal nachschlagen** (in den Details eines Fundes): öffnet im Browser die Suche nach der SHA-256. Die Datei wird nicht hochgeladen; nur beim Klick geht die Prüfsumme an VirusTotal.
-- **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
+- **Alarm-Log:** Status-Karte, Zähler, Pause/Leeren, Kartenliste aller Funde mit Filter und Suche (einfach lostippen), *Hersteller vertrauen* (bei signierten Programmen) oder *Ordner vertrauen*, *Ordner öffnen*, *Vertrauen (Whitelist)* und *Prozess beenden*.
 - **Starts:** jeder neue Prozess mit Auslöser (geplante Aufgabe, Dienst, Autostart, Explorer, Elternprogramm), Startkette und Befehlszeile (nur im Arbeitsspeicher).
 - **Quarantäne:** verdächtige Dateien (nicht aus Windows/Program Files) nach `data\\quarantaene` verschieben; unter *Einstellungen* wiederherstellen oder löschen.
 - **Hilfe:** Kurzanleitung und *Fährte prüfen* – sucht nur auf Klick nach einem neuen GitHub-Release; eingesetzt wird nur bei gültiger Signatur (ECDSA P-256), passender SHA-256 und höherer Version. Ein Release braucht die Anhänge `DuncansWatchdog.exe` und `DuncansWatchdog.exe.sig` (erzeugt mit `Release.ps1`).
@@ -71,7 +73,7 @@ Das Hunde-Emblem (Tray-Icon, Fenster-Icon, Status-Karte) wird zur Laufzeit per G
 - **Bericht exportieren:** Funde und Startprotokoll (ohne Befehlszeilen) als Textdatei in `data\\export`.
 - **Netzwerk-Monitor:** Programme mit Internetverbindungen, Ziel-IP:Port, Signatur, *Vertrauen* / *Beenden*.
 - **Autostart:** alle vorhandenen Autostart-Einträge mit Signatur, deaktivieren und wieder aktivieren.
-- **Einstellungen:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner und Programme verwalten.
+- **Einstellungen:** die drei Wächter einzeln schalten, *Mit Windows starten*, vertrauenswürdige Ordner, Programme und Hersteller verwalten.
 - **Installieren** (unter *Einstellungen*) kopiert das Programm nach `%LOCALAPPDATA%\\Programs\\DuncansWatchdog` und legt einen Startmenü-Eintrag an.
 - `DuncansWatchdog.exe --tray` startet direkt unsichtbar im Tray (so trägt sich der Autostart ein).
 
@@ -81,7 +83,7 @@ Alles liegt neben der `.exe` im Ordner `data\` und wird **nicht** ins Repository
 
 ```
 data\settings.json    Sensor-Schalter und Optionen
-data\whitelist.json   vertrauenswürdige Ordner und Programme
+data\whitelist.json   vertrauenswürdige Ordner, Programme und Hersteller
 data\watchdog.log     Protokoll aller Funde (rotiert ab 2 MB nach watchdog.old.log)
 data\verlauf.json     Funde des Alarm-Logs (bleiben nach Neustart erhalten)
 data\autostart.json   letzter Autostart-Stand (erkennt Änderungen bei beendetem Wachhund)

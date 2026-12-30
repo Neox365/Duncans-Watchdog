@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <wincrypt.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <initializer_list>
 #include <vector>
@@ -156,6 +157,111 @@ Befehlsbefund BefehlBeurteilen(const std::wstring& programm, const std::wstring&
     if (p == L"reg.exe" && AlsWort(z, L"add") && Enthaelt(z, L"windows defender") && EinesVon(z, {L"disable", L"exclusions"}))
         return {2, L"Ein Befehl will den Windows Defender über die Registry abschwächen."};
     return {};
+}
+
+namespace {
+
+// Erstes Wort als nackter Programmname: "C:\...\PowerShell.exe" -c … -> powershell
+std::wstring ErstesWort(const std::wstring& zeile) {
+    size_t ende;
+    std::wstring w;
+    if (zeile[0] == L'"') {
+        ende = zeile.find(L'"', 1);
+        w = zeile.substr(1, ende == std::wstring::npos ? ende : ende - 1);
+    } else {
+        ende = zeile.find_first_of(L" \t");
+        w = zeile.substr(0, ende);
+    }
+    w = Klein(DateiName(w));
+    if (w.size() > 4 && w.compare(w.size() - 4, 4, L".exe") == 0) w.resize(w.size() - 4);
+    return w;
+}
+
+constexpr const wchar_t* kWerkzeuge[] = {L"powershell", L"pwsh", L"mshta", L"rundll32", L"regsvr32", L"certutil", L"bitsadmin", L"msiexec",
+                                         L"wscript", L"cscript", L"vssadmin", L"wmic", L"wbadmin", L"bcdedit", L"reg"};
+
+bool WieBefehl(const std::wstring& wort, bool& powershell) {
+    for (const wchar_t* w : kWerkzeuge)
+        if (wort == w) return true;
+    for (const wchar_t* w : {L"cmd", L"conhost", L"start", L"forfiles", L"curl", L"explorer", L"wt", L"runas", L"%comspec%"})
+        if (wort == w) return true;
+    for (const wchar_t* w : {L"iex", L"invoke-expression", L"irm", L"iwr", L"wget", L"invoke-webrequest", L"invoke-restmethod",
+                             L"start-bitstransfer", L"set-mppreference", L"add-mppreference", L"start-process", L"get-wmiobject", L"gwmi"})
+        if (BeginntMit(wort, w) && (wort.size() == wcslen(w) || !iswalnum(wort[wcslen(w)]))) return powershell = true;
+    // Eine Klammer allein sagt nichts, so beginnt auch gewöhnlicher Quelltext
+    if (wort.size() > 1 && wort[0] == L'(')
+        return BeginntMit(wort, L"(new-object") || BeginntMit(wort, L"([") ? powershell = true : WieBefehl(wort.substr(1), powershell);
+    return powershell = !wort.empty() && wcschr(L"$&[.", wort[0]) != nullptr;
+}
+
+Befehlsbefund ZeileBeurteilen(const std::wstring& roh) {
+    std::wstring zeile;
+    for (wchar_t c : roh)
+        if (c != L'^') zeile += c; // cmd-Verschleierung: po^wershell
+    bool powershell = false;
+    if (!WieBefehl(ErstesWort(zeile), powershell)) return {};
+
+    Befehlsbefund bester;
+    auto merken = [&](Befehlsbefund b) {
+        if (b.stufe > bester.stufe) bester = std::move(b);
+    };
+    const std::wstring klein = Klein(zeile);
+    // Jedes genannte Werkzeug beurteilen, auch wenn cmd oder conhost davorsteht
+    for (const wchar_t* w : kWerkzeuge) {
+        const size_t p = klein.find(w);
+        if (p == std::wstring::npos || !AlsWort(klein, w)) continue;
+        // Der Rest hinter dem Programmnamen, ohne ".exe" und schließendes Anführungszeichen
+        size_t ab = p + wcslen(w);
+        if (klein.compare(ab, 4, L".exe") == 0) ab += 4;
+        if (ab < zeile.size() && zeile[ab] == L'"') ++ab;
+        merken(BefehlBeurteilen(std::wstring(w) + L".exe", std::wstring(w) + L" " + zeile.substr(ab)));
+    }
+    if (powershell || BeginntMit(klein, L"curl") || BeginntMit(klein, L"start"))
+        merken(BefehlBeurteilen(L"powershell.exe", L"powershell -command " + zeile));
+
+    // Fremder Server statt Webadresse, etwa rundll32 \\host@80\x.dll
+    if (EinesVon(klein, {L"@ssl\\", L"@80\\", L"@443\\", L"davwwwroot"}) && EinesVon(klein, {L"rundll32", L"regsvr32", L"mshta", L"script"}))
+        merken({2, L"Der Befehl startet Code direkt von einem fremden Server."});
+    // cmd /c curl … -o x.exe && x.exe
+    // (ein einzelnes & ohne Leerzeichen gehört meist zur Webadresse)
+    if ((AlsWort(klein, L"curl") || AlsWort(klein, L"certutil") || AlsWort(klein, L"bitsadmin")) && EinesVon(klein, {L"http:", L"https:"})) {
+        size_t danach = std::wstring::npos;
+        for (const wchar_t* t : {L"&&", L" & ", L"|"}) danach = std::min(danach, klein.find(t));
+        if (danach != std::wstring::npos) {
+            const std::wstring rest = klein.substr(danach);
+            if (AlsWort(rest, L"cmd") || EinesVon(rest, {L".exe", L".msi", L".bat", L".cmd", L".vbs", L".js", L".hta", L".ps1"}))
+                merken({2, L"Der Befehl lädt etwas aus dem Internet und führt es sofort aus."});
+        }
+    }
+    return bester;
+}
+
+} // namespace
+
+Befehlsbefund TextBeurteilen(const std::wstring& text, std::wstring& zeile) {
+    Befehlsbefund bester;
+    std::wstring alles; // Befehle über mehrere Zeilen, etwa $x = … und darunter iex $x
+    auto pruefen = [&](const std::wstring& z) {
+        Befehlsbefund b = ZeileBeurteilen(z);
+        if (b.stufe <= bester.stufe) return;
+        bester = std::move(b);
+        zeile = z;
+    };
+    for (size_t p = 0; p < text.size() && bester.stufe < 2;) {
+        size_t ende = text.find_first_of(L"\r\n", p);
+        if (ende == std::wstring::npos) ende = text.size();
+        size_t a = p;
+        while (a < ende && (iswspace(text[a]) || iswcntrl(text[a]) || text[a] == 0x200B || text[a] == 0xFEFF)) ++a;
+        if (a < ende) {
+            const std::wstring z = text.substr(a, ende - a);
+            pruefen(z);
+            if (alles.size() < 4000) alles += (alles.empty() ? L"" : L" ; ") + z;
+        }
+        p = ende + 1;
+    }
+    bool powershell = false;
+    if (bester.stufe < 2 && !alles.empty() && alles.size() < 4000 && WieBefehl(ErstesWort(alles), powershell) && powershell) pruefen(alles);
+    return bester;
 }
 
 std::wstring BefehlsKennung(const std::wstring& programm, const std::wstring& befehlszeile) {

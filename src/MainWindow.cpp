@@ -65,6 +65,7 @@ bool MainWindow::Erstellen(bool imTrayStarten) {
     const Einstellungen e = m_whitelist.HoleEinstellungen();
     EinstellungenAnwenden();
     DragAcceptFiles(m_hwnd, TRUE);
+    AddClipboardFormatListener(m_hwnd);
 
     VerlaufLaden();
     GemeldeteLaden();
@@ -393,6 +394,10 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
     }
 
     case WM_TIMER:
+        if (wp == kTimerAblage) {
+            ZwischenablageLesen();
+            return 0;
+        }
         if (wp == kTimerSchnueffeln) {
             SchnueffelnSchritt();
             return 0;
@@ -467,7 +472,16 @@ LRESULT MainWindow::Behandeln(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp) Beenden();
         return 0;
 
+    case WM_CLIPBOARDUPDATE:
+        // Kurz warten: das kopierende Programm ist oft noch beschäftigt, und manche schreiben mehrmals hintereinander
+        m_ablageVersuche = 0;
+        SetTimer(m_hwnd, kTimerAblage, 150, nullptr);
+        if (m_ablageNummer) InvalidateRect(m_hwnd, nullptr, FALSE); // „Zwischenablage leeren“ passt vielleicht nicht mehr
+        return 0;
+
     case WM_DESTROY:
+        RemoveClipboardFormatListener(m_hwnd);
+        KillTimer(m_hwnd, kTimerAblage);
         KillTimer(m_hwnd, kTimerSekunde);
         KillTimer(m_hwnd, kTimerHund);
         KillTimer(m_hwnd, kTimerIcon);
@@ -715,6 +729,18 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::OrdnerVertrauen:
         OrdnerVertrauen(b.text);
         break;
+    case Aktion::HerstellerVertrauen:
+        HerstellerVertrauen(b.text);
+        break;
+    case Aktion::ZwischenablageLeeren:
+        // Inzwischen etwas anderes kopiert? Dann gehört es nicht zum Fund und bleibt.
+        if (m_ablageNummer && GetClipboardSequenceNumber() == m_ablageNummer && OpenClipboard(m_hwnd)) {
+            EmptyClipboard();
+            CloseClipboard();
+            BissStarten(m_zustand);
+        }
+        m_ablageNummer = 0;
+        break;
     case Aktion::FilterSetzen:
         m_filter = static_cast<int>(b.id);
         m_scroll[0] = 0;
@@ -749,6 +775,8 @@ void MainWindow::Klicken(const Klickbereich& b) {
         } else if (b.id == 5) {
             e.entwicklermodus = !e.entwicklermodus;
             m_engine.SetzeEntwicklermodus(e.entwicklermodus);
+        } else if (b.id == 6) {
+            e.zwischenablage = !e.zwischenablage;
         } else {
             e.knochen = !e.knochen;
             if (e.knochen && !KnochenAuslegen()) {
@@ -813,7 +841,7 @@ void MainWindow::Klicken(const Klickbereich& b) {
     case Aktion::WhitelistEntfernen:
         if (m_whitelist.Entfernen(b.text)) {
             for (auto& e : m_ereignisse)
-                if (!e.pfad.empty() && !e.nurBefehl) e.vertraut = m_whitelist.IstVertraut(e.pfad);
+                if (!e.pfad.empty() && !e.nurBefehl) e.vertraut = FundVertraut(e);
             m_engine.NetzwerkJetztAktualisieren();
             ZustandAktualisieren();
             VerlaufSpeichern();
@@ -832,11 +860,38 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
     if (!pfad.empty()) m_whitelist.ProgrammHinzufuegen(pfad);
     // Alle passenden Funde als vertraut markieren – sie zählen nicht mehr zur Stimmung
     for (auto& e : m_ereignisse)
-        if (!e.pfad.empty() && !e.nurBefehl && m_whitelist.IstVertraut(e.pfad)) e.vertraut = true;
+        if (FundVertraut(e)) e.vertraut = true;
     m_engine.NetzwerkJetztAktualisieren();
     ZustandAktualisieren();
     VerlaufSpeichern();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+bool MainWindow::HerstellerZaehlt(const Ereignis& e) {
+    if (e.pfad.empty() || e.nurBefehl || e.kategorie == Kategorie::System) return false;
+    // Hier meldet sich der Wachhund auch bei vertrauten Herstellern weiter
+    for (const wchar_t* t : {L"Fernzugriff", L"Vertrautes Programm wurde verändert", L"Neu: gekaperter", L"Geändert: gekaperter",
+                             L"Neu: WMI", L"Geändert: WMI"})
+        if (BeginntMit(e.titel, t)) return false;
+    return true;
+}
+
+bool MainWindow::FundVertraut(const Ereignis& e) const {
+    if (e.pfad.empty() || e.nurBefehl) return false;
+    return m_whitelist.IstVertraut(e.pfad) || (HerstellerZaehlt(e) && m_whitelist.HerausgeberVertraut(e.pfad, e.signatur));
+}
+
+void MainWindow::HerstellerVertrauen(const std::wstring& name) {
+    const std::wstring h = name; // Kopie: während der Rückfrage kann sich die Liste ändern
+    const std::wstring frage = L"Soll allen gültig signierten Programmen dieses Herstellers vertraut werden?\n\n" + h +
+                               L"\n\nDas gilt in jedem Ordner und auch nach Updates. Fernzugriff und verdächtige Befehle meldet der "
+                               L"Wachhund trotzdem.\n\nNur bestätigen, wenn du den Hersteller kennst. Du kannst das unter "
+                               L"„Einstellungen“ wieder entfernen.";
+    if (MessageBoxW(m_hwnd, frage.c_str(), L"Hersteller vertrauen", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    m_whitelist.HerausgeberHinzufuegen(h);
+    VertrauenHinzufuegen({});
+    MessageBoxW(m_hwnd, (L"Eingetragen. Diesem Hersteller wird jetzt vertraut:\n\n" + h).c_str(), L"Hersteller vertrauen",
+                MB_ICONINFORMATION);
 }
 
 void MainWindow::OrdnerVertrauen(const std::wstring& ordner) {
@@ -1048,6 +1103,42 @@ void MainWindow::FundEinsortieren(Ereignis e) {
         }
     }
     m_ereignisse.push_front(std::move(e));
+}
+
+// Der Text wird nur im Arbeitsspeicher geprüft. Behalten wird er allein bei einem Fund, und auch dann nie gespeichert.
+void MainWindow::ZwischenablageLesen() {
+    KillTimer(m_hwnd, kTimerAblage);
+    if (!m_whitelist.HoleEinstellungen().zwischenablage || m_engine.IstPausiert()) return;
+    // Passwortmanager bitten mit diesem Format darum, nicht mitzulesen
+    static const UINT geheim = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(geheim)) return;
+    const HWND besitzer = GetClipboardOwner();
+    if (besitzer == m_hwnd) return;
+    if (!OpenClipboard(m_hwnd)) { // ein anderes Programm liest gerade
+        if (++m_ablageVersuche < 10) SetTimer(m_hwnd, kTimerAblage, 100, nullptr);
+        return;
+    }
+    std::wstring text;
+    if (const HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* p = static_cast<const wchar_t*>(GlobalLock(h))) {
+            // Bei sehr langen Texten Anfang und Ende: dazwischen Füllmaterial hilft also nicht beim Verstecken
+            constexpr size_t kTeil = 32 * 1024;
+            const size_t n = wcsnlen(p, GlobalSize(h) / sizeof(wchar_t));
+            text.assign(p, std::min(n, kTeil));
+            if (n > kTeil) {
+                const size_t rest = std::min(n - kTeil, kTeil);
+                text += L"\n";
+                text.append(p + n - rest, rest);
+            }
+            GlobalUnlock(h);
+        }
+    }
+    const DWORD nummer = GetClipboardSequenceNumber();
+    CloseClipboard();
+    if (text.empty()) return;
+    DWORD pid = 0;
+    if (besitzer) GetWindowThreadProcessId(besitzer, &pid);
+    if (m_engine.ZwischenablagePruefen(text, pid ? WatchdogEngine::ProzessPfad(pid) : std::wstring())) m_ablageNummer = nummer;
 }
 
 void MainWindow::EreignisseAbholen() {
@@ -1322,7 +1413,7 @@ void MainWindow::VerlaufLaden() {
         e.anzahl = zahl(L"anzahl", 1, 9999, 1);
         e.auch = zahl(L"auch", 0, 4, -1);
         e.nurBefehl = zahl(L"nurBefehl", 0, 1, 0) == 1;
-        e.vertraut = !e.pfad.empty() && !e.nurBefehl && m_whitelist.IstVertraut(e.pfad);
+        e.vertraut = FundVertraut(e);
         m_ereignisse.push_back(std::move(e)); // PID bleibt 0: alte Prozesse nie beenden
     }
     m_ereignisseGesamt = m_ereignisse.size();

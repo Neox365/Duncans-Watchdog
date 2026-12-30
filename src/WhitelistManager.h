@@ -13,6 +13,8 @@
 
 namespace wd {
 
+struct SignaturInfo;
+
 struct Einstellungen {
     bool autostartWaechter  = true;  // Revier- & Autostart-Wächter
     bool prozessSpuerhund   = true;  // Prozess- & Signatur-Spürhund
@@ -27,6 +29,7 @@ struct Einstellungen {
     bool knochen = false;             // Köderdateien in „Dokumente“ bewachen
     bool rundgangGezeigt = false;     // Willkommens-Rundgang schon gesehen
     bool entwicklermodus = false;     // von Claude gestartete Programme nur still protokollieren
+    bool zwischenablage = true;       // vor kopierten Angriffsbefehlen warnen
     std::wstring hundeName;           // leer = "Wachhund"
     int rasse = 0, fell = 0;
 };
@@ -50,7 +53,15 @@ public:
     // Änderungen werden sofort gespeichert. Rückgabe false = bereits vorhanden / ungültig.
     bool OrdnerHinzufuegen(const std::wstring& ordner);
     bool ProgrammHinzufuegen(const std::wstring& exePfad);
+    bool HerausgeberHinzufuegen(const std::wstring& name);
     bool Entfernen(const std::wstring& eintrag);
+
+    // Stammt die Datei laut bereits geprüfter Signatur von einem vertrauten Hersteller? Liest nichts von der Platte.
+    // Bewusst getrennt von IstVertraut: Fernzugriff, getarnte Downloads und Befehle sollen sich trotzdem melden.
+    bool HerausgeberVertraut(const std::wstring& exePfad, const SignaturInfo& signatur) const;
+    // Darf man diesem Hersteller pauschal vertrauen?
+    static bool HerausgeberErlaubt(const std::wstring& name);
+    std::vector<std::wstring> Herausgeber() const;
 
     std::vector<std::wstring> Ordner() const;
     std::vector<std::wstring> Programme() const;
@@ -82,6 +93,7 @@ private:
     // Anzeige-Form (Original-Schreibweise) und normalisierte Form (klein, ohne "\" am Ende)
     std::vector<std::wstring> m_ordner, m_ordnerNorm;
     std::vector<std::wstring> m_programme, m_programmeNorm;
+    std::vector<std::wstring> m_herausgeber; // Name genau wie im Zertifikat
     Einstellungen m_einstellungen;
     std::wstring m_beimStartGeaendert;
 

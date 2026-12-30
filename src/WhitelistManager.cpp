@@ -74,6 +74,11 @@ int WhitelistManager::WhitelistLesen(int versuche) {
     std::vector<std::wstring> ordner, programme;
     ListeLesen(*w, L"vertrauenswuerdigeOrdner", ordner);
     ListeLesen(*w, L"vertrauenswuerdigeProgramme", programme);
+    std::vector<std::wstring> herausgeber;
+    ListeLesen(*w, L"vertrauenswuerdigeHerausgeber", herausgeber);
+    for (const auto& h : herausgeber)
+        if (HerausgeberErlaubt(h) && std::find(m_herausgeber.begin(), m_herausgeber.end(), h) == m_herausgeber.end())
+            m_herausgeber.push_back(h);
     auto ergaenzen = [](std::vector<std::wstring>& liste, std::vector<std::wstring>& norm, const std::wstring& e, std::wstring n) {
         if (std::find(norm.begin(), norm.end(), n) != norm.end()) return;
         liste.push_back(e);
@@ -109,6 +114,7 @@ int WhitelistManager::EinstellungenLesen(int versuche) {
         e.spielmodus         = b(L"spielmodus", true);
         e.knochen            = b(L"knochen", false);
         e.entwicklermodus    = b(L"entwicklermodus", false);
+        e.zwischenablage     = b(L"zwischenablage", true);
         e.rundgangGezeigt    = b(L"rundgangGezeigt", false);
         if (const json::Wert* v = s->Finde(L"hundeName")) e.hundeName = v->AlsText().substr(0, 20);
         if (const json::Wert* v = s->Finde(L"rasse")) e.rasse = static_cast<int>(v->AlsZahl());
@@ -129,6 +135,7 @@ void WhitelistManager::Laden() {
     std::unique_lock lock(m_mutex);
     m_ordner.clear(); m_ordnerNorm.clear();
     m_programme.clear(); m_programmeNorm.clear();
+    m_herausgeber.clear();
 
     switch (static_cast<json::Lesestatus>(WhitelistLesen(25))) {
     case json::Lesestatus::Ok:
@@ -278,6 +285,42 @@ bool WhitelistManager::ProgrammHinzufuegen(const std::wstring& exePfad) {
     return true;
 }
 
+// Microsoft signiert auch die Werkzeuge, die Angreifer am liebsten missbrauchen; SignPath signiert für viele fremde Projekte.
+bool WhitelistManager::HerausgeberErlaubt(const std::wstring& name) {
+    const std::wstring n = Klein(name);
+    return !n.empty() && !BeginntMit(n, L"microsoft") && !BeginntMit(n, L"signpath");
+}
+
+bool WhitelistManager::HerausgeberHinzufuegen(const std::wstring& name) {
+    if (!HerausgeberErlaubt(name)) return false;
+    std::unique_lock lock(m_mutex);
+    if (std::find(m_herausgeber.begin(), m_herausgeber.end(), name) != m_herausgeber.end()) return false;
+    m_herausgeber.push_back(name);
+    WhitelistSpeichern();
+    log::Info(L"Whitelist: Hersteller hinzugefügt – " + name);
+    return true;
+}
+
+bool WhitelistManager::HerausgeberVertraut(const std::wstring& exePfad, const SignaturInfo& signatur) const {
+    if (exePfad.empty() || !signatur.IstSigniert() || signatur.herausgeber.empty()) return false;
+    {
+        std::shared_lock lock(m_mutex);
+        if (std::find(m_herausgeber.begin(), m_herausgeber.end(), signatur.herausgeber) == m_herausgeber.end()) return false;
+    }
+    // Wer beliebige Skripte ausführt, sagt mit seiner Signatur nichts darüber, was er gerade tut
+    const std::wstring name = Klein(DateiName(exePfad));
+    for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"python3.exe",
+                             L"pythonw.exe", L"py.exe", L"pyw.exe", L"node.exe", L"electron.exe", L"wscript.exe", L"cscript.exe",
+                             L"mshta.exe", L"java.exe", L"javaw.exe", L"ruby.exe", L"perl.exe", L"php.exe", L"deno.exe", L"bun.exe"})
+        if (name == k) return false;
+    return !BeginntMit(name, L"autohotkey") && !BeginntMit(name, L"autoit");
+}
+
+std::vector<std::wstring> WhitelistManager::Herausgeber() const {
+    std::shared_lock lock(m_mutex);
+    return m_herausgeber;
+}
+
 bool WhitelistManager::Entfernen(const std::wstring& eintrag) {
     std::unique_lock lock(m_mutex);
     bool entfernt = false;
@@ -296,6 +339,7 @@ bool WhitelistManager::Entfernen(const std::wstring& eintrag) {
                 entfernt = true;
                 break;
             }
+    if (!entfernt) entfernt = std::erase(m_herausgeber, eintrag) > 0;
     if (entfernt) {
         WhitelistSpeichern();
         log::Info(L"Whitelist: Eintrag entfernt – " + eintrag);
@@ -367,6 +411,9 @@ void WhitelistManager::WhitelistSpeichern() {
     for (const auto& p : m_programme) programme.Anhaengen(json::Wert::Text(p));
     w.Setzen(L"vertrauenswuerdigeOrdner", std::move(ordner));
     w.Setzen(L"vertrauenswuerdigeProgramme", std::move(programme));
+    json::Wert herausgeber = json::Wert::Liste();
+    for (const auto& h : m_herausgeber) herausgeber.Anhaengen(json::Wert::Text(h));
+    w.Setzen(L"vertrauenswuerdigeHerausgeber", std::move(herausgeber));
     if (!json::DateiSchreiben(m_whitelistPfad, w))
         log::Fehler(L"whitelist.json konnte nicht gespeichert werden.");
     else
@@ -388,6 +435,7 @@ void WhitelistManager::EinstellungenSpeichern() const {
     s.Setzen(L"spielmodus", json::Wert::Bool(m_einstellungen.spielmodus));
     s.Setzen(L"knochen", json::Wert::Bool(m_einstellungen.knochen));
     s.Setzen(L"entwicklermodus", json::Wert::Bool(m_einstellungen.entwicklermodus));
+    s.Setzen(L"zwischenablage", json::Wert::Bool(m_einstellungen.zwischenablage));
     s.Setzen(L"rundgangGezeigt", json::Wert::Bool(m_einstellungen.rundgangGezeigt));
     s.Setzen(L"hundeName", json::Wert::Text(m_einstellungen.hundeName));
     s.Setzen(L"rasse", json::Wert::Zahl(m_einstellungen.rasse));

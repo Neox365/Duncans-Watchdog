@@ -8,12 +8,17 @@ namespace wd {
 std::wstring Einschaetzung(const Ereignis& e) {
     const std::wstring p = Klein(e.pfad), t = Klein(e.titel);
     if (BeginntMit(e.titel, L"Übung:")) return L"Nur eine Übung: Es ist nichts passiert. Mit „Gesehen“ räumst du sie weg.";
+    if (e.nurBefehl && Enthaelt(t, L"zwischenablage"))
+        return e.schwere == Schwere::Info ? L"Aus Claude kopiert und deshalb nur notiert."
+               : e.schwere == Schwere::Alarm
+                   ? L"Ernst nehmen: Verlangt eine Webseite das, ist es Betrug. Nur einfügen, wenn du den Befehl selbst gesucht hast."
+                   : L"Kurz prüfen: Weißt du, was dieser Befehl tut? Sonst nicht einfügen.";
     if (e.nurBefehl)
         return e.schwere == Schwere::Info ? L"Von Claude ausgeführt und deshalb nur notiert."
                : e.schwere == Schwere::Alarm
                    ? L"Ernst nehmen: Hat dich eine Webseite gebeten, etwas einzufügen? Dann beenden und Defender prüfen lassen."
                    : L"Kurz prüfen: Kennst du das Programm, das diesen Befehl gestartet hat?";
-    if (e.vertraut) return L"Du hast diesem Programm vertraut.";
+    if (e.vertraut) return L"Du hast diesem Programm oder seinem Hersteller vertraut.";
     if (BeginntMit(t, L"download:"))
         return Enthaelt(t, L"nicht öffnen") ? L"Ernst nehmen: Diese Datei tarnt sich oder wurde verändert."
                                             : L"Kurz prüfen: Hast du die Datei selbst geladen und erwartest du genau das?";

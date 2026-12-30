@@ -113,6 +113,7 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
     absatz({L"Fernzugriff: AnyDesk, TeamViewer, Remotehilfe & Co. Am Telefon gedrängt? Auflegen und beenden.",
             L"Schutz: Defender-Echtzeitschutz und Firewall, neue Konten, Admins und Stammzertifikate.",
             L"Befehle: PowerShell & Co., die etwas nachladen, den Defender schwächen oder Sicherungen löschen.",
+            L"Zwischenablage: Er warnt, wenn du einen gefährlichen Befehl kopiert hast, noch bevor du ihn einfügst.",
             L"Verstecke: gekaperte Programmstarts und WMI-Autostarts.",
             L"Offene Türen: eingeschalteter Remotedesktop und neue Netzwerkfreigaben.",
             L"Bewachter Knochen (einschalten): Köderdateien gegen Verschlüsselungstrojaner. Er meldet, verhindert aber nicht.",
@@ -123,6 +124,7 @@ void MainWindow::HilfeZeichnen(Graphics& g, float breite, float hoehe) {
     ueberschrift(L"Umgang mit Funden");
     absatz({L"Ordner öffnen – nachsehen, wo die Datei liegt. Ein Klick auf die Karte zeigt Details und „Warum“.",
             L"Vertrauen (Whitelist) – du kennst das Programm. Ändert sich die Datei, meldet er sich wieder.",
+            L"Hersteller vertrauen – gilt für alle signierten Programme dieses Herstellers, auch nach Updates.",
             L"Beenden – stoppt den laufenden Prozess (nicht Gespeichertes geht verloren).",
             L"Quarantäne – sperrt die Datei weg. Unter „Einstellungen“ holst du sie zurück.",
             L"Gesehen – Fund abhaken, ohne etwas zu ändern.",

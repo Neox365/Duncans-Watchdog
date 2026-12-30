@@ -771,6 +771,7 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             if (!istOrdner) e.detail += L"  ·  Befehl: " + wert;
             e.pfad = ziel;
             e.signatur = SignaturPruefen(ziel);
+            if (m_whitelist.HerausgeberVertraut(ziel, e.signatur)) continue;
             // Signierte Programme sind meist Installationen oder Updates. Windows-Werkzeuge wie cmd.exe nie: da zählt der Befehl.
             e.dringend = !e.signatur.IstSigniert() || BeginntMit(zielKlein, m_windowsOrdnerKlein);
             Melden(std::move(e));
@@ -857,6 +858,10 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 const bool startet = art.art == Versteck::RunOnce || art.art == Versteck::Aufgaben || art.art == Versteck::Dienste ||
                                      art.art == Versteck::Programmstarts || art.art == Versteck::Wmi;
                 if (startet && !eintrag.ziel.empty()) e.signatur = SignaturPruefen(eintrag.ziel);
+                // Gekaperte Programmstarts und WMI bleiben immer ein Alarm, egal wer das Ziel signiert hat
+                if (art.art != Versteck::Programmstarts && art.art != Versteck::Wmi &&
+                    m_whitelist.HerausgeberVertraut(eintrag.ziel, e.signatur))
+                    continue;
                 const bool signiert = e.signatur.IstSigniert();
                 // Signierte Änderungen sind meist Updates; Neues ohne Signatur ist ein Alarm
                 e.schwere = vorher ? (signiert ? Schwere::Info : Schwere::Alarm)
@@ -1066,6 +1071,7 @@ void WatchdogEngine::GeraetePruefen() {
             e.kategorie = Kategorie::Geraet;
             e.pfad = n.pfad;
             e.signatur = SignaturPruefen(n.pfad);
+            if (m_whitelist.HerausgeberVertraut(n.pfad, e.signatur)) continue;
             // Gerade nicht lesbar: beim nächsten Durchgang noch einmal, nach rund 10 Sekunden als Warnung
             const bool unklar = !n.pfad.empty() && e.signatur.status == SignaturStatus::Unbekannt;
             if (unklar && ++m_geraetUnklar[klein] <= 5) continue;
@@ -1266,13 +1272,15 @@ void WatchdogEngine::ProzessPruefen(DWORD pid, const std::wstring& exeName, DWOR
 }
 
 bool WatchdogEngine::HatClaudeAlsVorfahr(const Herkunft& herkunft) const {
-    for (DWORD vorfahr : herkunft.vorfahren) {
-        const std::wstring p = ProzessPfad(vorfahr);
-        if (Klein(DateiName(p)) != L"claude.exe") continue;
-        const SignaturInfo s = SignaturPruefen(p);
-        if (s.IstSigniert() && s.herausgeber == L"Anthropic, PBC") return true;
-    }
+    for (DWORD vorfahr : herkunft.vorfahren)
+        if (IstClaude(ProzessPfad(vorfahr))) return true;
     return false;
+}
+
+bool WatchdogEngine::IstClaude(const std::wstring& pfad) {
+    if (Klein(DateiName(pfad)) != L"claude.exe") return false;
+    const SignaturInfo s = SignaturPruefen(pfad);
+    return s.IstSigniert() && s.herausgeber == L"Anthropic, PBC";
 }
 
 // Hat ein vertrautes Programm das in seinen eigenen Installer-Zwischenordner entpackt (NSIS: ns….tmp, Inno: is-….tmp)?
@@ -1289,7 +1297,7 @@ bool WatchdogEngine::VomVertrautenInstaller(const Startpruefung& p) const {
     for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"python3.exe",
                              L"pythonw.exe", L"node.exe", L"electron.exe", L"wscript.exe", L"cscript.exe"})
         if (wer == k) return false;
-    return m_whitelist.IstVertraut(p.eltern);
+    return m_whitelist.IstVertraut(p.eltern) || m_whitelist.HerausgeberVertraut(p.eltern, SignaturPruefen(p.eltern));
 }
 
 void WatchdogEngine::BefehlPruefen(DWORD pid, const std::wstring& exeName, const std::wstring& pfad, DWORD elternPid,
@@ -1319,6 +1327,27 @@ void WatchdogEngine::BefehlPruefen(DWORD pid, const std::wstring& exeName, const
     Melden(std::move(e));
 }
 
+bool WatchdogEngine::ZwischenablagePruefen(const std::wstring& text, const std::wstring& quelle) {
+    std::wstring zeile;
+    const Befehlsbefund b = TextBeurteilen(text, zeile);
+    if (b.stufe == 0) return false;
+    const bool still = m_entwicklermodus.load() && IstClaude(quelle);
+    if (still && b.stufe < 2) return false;
+    if (!ErstmalsGemeldet((still ? L"devablage|" : L"ablage|") + BefehlsKennung(L"", zeile), L"", false)) return true;
+
+    Ereignis e;
+    e.kategorie = Kategorie::System;
+    e.schwere = still ? Schwere::Info : b.stufe == 2 ? Schwere::Alarm : Schwere::Warnung;
+    e.titel = b.stufe == 2 ? L"Nicht einfügen! Gefährlicher Befehl in der Zwischenablage" : L"Auffälliger Befehl in der Zwischenablage";
+    e.detail = b.grund + (quelle.empty() ? L"" : L" Kopiert in " + DateiName(quelle) + L".");
+    e.nurBefehl = true;
+    e.befehl = zeile.substr(0, 4000);
+    for (wchar_t& c : e.befehl)
+        if (c < L' ') c = L' ';
+    Melden(std::move(e));
+    return true;
+}
+
 void WatchdogEngine::NachpruefenSchritt() {
     constexpr int kVersuche = 8; // rund 4 Sekunden
     std::vector<Startpruefung> offen;
@@ -1343,6 +1372,7 @@ bool WatchdogEngine::StartBewerten(const Startpruefung& p, bool letzterVersuch) 
     const bool temp = Enthaelt(klein, L"\\temp\\");
     const bool sammelordner = temp || Enthaelt(klein, L"\\downloads\\") || Enthaelt(klein, L"\\appdata\\roaming\\");
     const SignaturInfo sig = SignaturPruefen(pfad);
+    if (m_whitelist.HerausgeberVertraut(pfad, sig)) return true;
     const bool signiert = sig.IstSigniert();
     // Geschützte Windows-Dateien kommen hier nie an: Unsigniertes in C:\Windows liegt also dort, wo jeder schreiben darf
     const bool offenesWindows = !sammelordner && !signiert && BeginntMit(klein, m_windowsOrdnerKlein);
@@ -1552,7 +1582,8 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
         l.pfad = pid == 4 ? std::wstring() : ProzessPfad(pid);
         l.name = pid == 4 ? std::wstring(L"Windows (System)") : l.pfad.empty() ? std::wstring(L"Unbekannter Prozess") : DateiName(l.pfad);
         l.signatur = SignaturPruefen(l.pfad);
-        l.vertraut = pid == 4 || (!l.pfad.empty() && (IstSystemPfad(Klein(l.pfad)) || m_whitelist.IstVertraut(l.pfad)));
+        l.vertraut = pid == 4 || (!l.pfad.empty() && (IstSystemPfad(Klein(l.pfad)) || m_whitelist.IstVertraut(l.pfad) ||
+                                                              m_whitelist.HerausgeberVertraut(l.pfad, l.signatur)));
         lauscher.push_back(std::move(l));
     }
 
@@ -1568,7 +1599,8 @@ void WatchdogEngine::NetzwerkScannen(bool melden) {
         g.name = g.pfad.empty() ? std::wstring(L"Unbekannter Prozess") : DateiName(g.pfad);
         std::wstring klein = Klein(g.pfad);
         g.signatur = SignaturPruefen(g.pfad);
-        g.vertraut = !g.pfad.empty() && (IstSystemPfad(klein) || m_whitelist.IstVertraut(g.pfad) || klein == m_eigenerPfadKlein);
+        g.vertraut = !g.pfad.empty() && (IstSystemPfad(klein) || m_whitelist.IstVertraut(g.pfad) || klein == m_eigenerPfadKlein ||
+                                          m_whitelist.HerausgeberVertraut(g.pfad, g.signatur));
         std::sort(g.verbindungen.begin(), g.verbindungen.end(),
                   [](const NetzVerbindung& a, const NetzVerbindung& b) { return a.zielIp < b.zielIp; });
 

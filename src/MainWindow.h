@@ -42,7 +42,7 @@ private:
     enum class Aktion {
         Keine, Tab, PauseUmschalten, Leeren,
         OrdnerOeffnen, Vertrauen, ProzessBeenden, AutostartUmschalten,
-        OrdnerVertrauen, WhitelistAufraeumen, FilterSetzen, SucheLeeren,
+        OrdnerVertrauen, HerstellerVertrauen, ZwischenablageLeeren, WhitelistAufraeumen, FilterSetzen, SucheLeeren,
         LernHaken, LernFertig, LernAbbrechen, Blockiert,
         DetailsZeigen, DetailsSchliessen, ShaKopieren, VirusTotal, NetzAnsicht, Installieren, Exportieren, NameBearbeiten, RasseWaehlen, FellWaehlen, UpdatePruefen, UpdateHolen, InQuarantaene, Wiederherstellen, EndgueltigLoeschen, Gesehen, StartFilter, StartDetails,
         SensorUmschalten, OptionUmschalten, GassiStarten, GassiSchliessen, DateiWaehlen, SchnueffelnSchliessen,
@@ -199,6 +199,12 @@ private:
     void DateiVertrauen(const std::wstring& pfad);
     void WhitelistAufraeumen();
     void OrdnerVertrauen(const std::wstring& ordner);
+    void HerstellerVertrauen(const std::wstring& name);
+    bool FundVertraut(const Ereignis& e) const;             // laut Whitelist oder Hersteller
+    static bool HerstellerZaehlt(const Ereignis& e);        // ist es ein Fund, den ein vertrauter Hersteller erledigt?
+    void ZwischenablageLesen();
+    int m_ablageVersuche = 0;
+    DWORD m_ablageNummer = 0;                               // Stand der Zwischenablage beim letzten Fund, 0 = keiner
     void ProzessBeendenFragen(DWORD pid, const std::wstring& pfad);
     void Zeigen(int tab = -1);
     void Beenden();

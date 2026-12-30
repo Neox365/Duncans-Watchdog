@@ -156,6 +156,9 @@ public:
 
     static std::wstring ProzessPfad(DWORD pid);
 
+    // Steckt im kopierten Text ein Angriffsbefehl? Meldet ihn (jeden einmal pro Sitzung). true = ja
+    bool ZwischenablagePruefen(const std::wstring& text, const std::wstring& quelle);
+
     // Autostart-Eintrag (de)aktivieren – wie der Task-Manager über "StartupApproved", jederzeit umkehrbar.
     // Unsignierte, noch nicht vertraute Programme (laufend, im Autostart) – für den Lernmodus
     std::vector<std::wstring> UnbekannteProgramme(std::stop_token stop = {}) const; // kann Sekunden dauern; braucht COM
@@ -199,6 +202,7 @@ private:
         int versuche = 0;
     };
     bool StartBewerten(const Startpruefung& p, bool letzterVersuch);
+    static bool IstClaude(const std::wstring& pfad); // echtes, von Anthropic signiertes Claude
     bool HatClaudeAlsVorfahr(const Herkunft& herkunft) const;
     bool VomVertrautenInstaller(const Startpruefung& p) const;
     void BefehlPruefen(DWORD pid, const std::wstring& exeName, const std::wstring& pfad, DWORD elternPid, const Herkunft& herkunft);
