@@ -2,6 +2,7 @@
 #pragma once
 
 #include "MainWindow.h"
+#include "Befehle.h"
 #include "Common.h"
 #include "Geraete.h"
 #include "Hash.h"

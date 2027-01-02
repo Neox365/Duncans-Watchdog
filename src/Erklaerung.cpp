@@ -1,5 +1,6 @@
 // Erklaerung.cpp – vorsichtige Faustregeln. Lieber "kurz prüfen" als falsche Entwarnung.
 #include "Erklaerung.h"
+#include "Befehle.h"
 #include "Common.h"
 #include "WatchdogEngine.h"
 
@@ -45,9 +46,13 @@ std::wstring Einschaetzung(const Ereignis& e) {
     const bool signiert = e.signatur.IstSigniert();
     const std::wstring wer = e.signatur.herausgeber.empty() ? std::wstring(L"einem bekannten Herausgeber") : e.signatur.herausgeber;
     if (e.kategorie == Kategorie::Autostart) {
-        const std::wstring datei = Klein(DateiName(e.pfad));
-        if (datei == L"cmd.exe" || datei == L"powershell.exe" || datei == L"wscript.exe" || datei == L"conhost.exe" || datei == L"mshta.exe")
-            return L"Kurz prüfen: Hier startet ein Windows-Werkzeug – entscheidend ist der Befehl dahinter.";
+        if (IstBefehlsWerkzeug(e.pfad)) {
+            const size_t ab = e.detail.find(L"Befehl: ");
+            if (ab != std::wstring::npos && IstOneDriveAufraeumen(e.detail.substr(ab + 8)))
+                return L"Harmlos: OneDrive räumt nach einem Update seine alten Dateien weg.";
+            return L"Kurz prüfen: Hier startet ein Werkzeug, das Befehle ausführt. Entscheidend ist der Befehl dahinter, "
+                   L"deshalb zählt die Whitelist hier nicht.";
+        }
         if (signiert) return L"Meist harmlos: signiert von " + wer + L". Hast du dort gerade etwas installiert oder aktualisiert?";
         return L"Ernst nehmen: Ein unsigniertes Programm will bei jedem Start dabei sein.";
     }

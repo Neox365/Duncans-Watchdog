@@ -759,7 +759,8 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             std::wstring ziel = istOrdner ? wert.substr(0, wert.rfind(L'|')) : ProgrammAusBefehl(wert);
             std::wstring zielKlein = Klein(ziel);
             if (!zielKlein.empty() && zielKlein == m_eigenerPfadKlein) continue; // eigener Eintrag
-            if (m_whitelist.IstVertraut(ziel)) continue;
+            const bool werkzeug = IstBefehlsWerkzeug(ziel); // da zählt der Befehl, auch wenn die Datei auf der Whitelist steht
+            if (!werkzeug && m_whitelist.IstVertraut(ziel)) continue;
 
             Ereignis e;
             e.kategorie = Kategorie::Autostart;
@@ -768,6 +769,8 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
             e.detail = zusatz + L"Ort: " + ort;
             e.autostartOrt = ortNr;
             e.autostartName = name;
+            if (werkzeug && !istOrdner)
+                if (const Befehlsbefund b = BefehlBeurteilen(ziel, wert); b.stufe > 0) e.detail += L"  ·  " + b.grund;
             if (!istOrdner) e.detail += L"  ·  Befehl: " + wert;
             e.pfad = ziel;
             e.signatur = SignaturPruefen(ziel);
@@ -850,7 +853,8 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                     continue;
                 }
                 if (!alt) continue; // erster Lauf: nur merken
-                if (m_whitelist.IstVertraut(eintrag.ziel) || Klein(eintrag.ziel) == m_eigenerPfadKlein) continue;
+                const bool werkzeug = IstBefehlsWerkzeug(eintrag.ziel); // da zählt der Befehl, nicht das Vertrauen in die Datei
+                if ((!werkzeug && m_whitelist.IstVertraut(eintrag.ziel)) || Klein(eintrag.ziel) == m_eigenerPfadKlein) continue;
 
                 Ereignis e;
                 e.kategorie = Kategorie::Autostart;
@@ -874,6 +878,14 @@ void WatchdogEngine::AutostartSchleife(std::stop_token st) {
                 }
                 e.titel = std::wstring(vorher ? L"Geändert: " : L"Neu: ") + art.was + L" " + name;
                 e.detail = (offline ? L"Geändert, während der Wachhund aus war  ·  " : L"") + (L"Befehl: " + eintrag.wert.substr(0, 2000));
+                if (werkzeug && startet) {
+                    // Die Signatur gehört nur dem Werkzeug: eine Änderung ist hier kein gewöhnliches Update
+                    if (e.schwere == Schwere::Info) e.schwere = Schwere::Warnung;
+                    const Befehlsbefund b = BefehlBeurteilen(eintrag.ziel, eintrag.wert);
+                    if (b.stufe > 0) e.detail = b.grund + L"  ·  " + e.detail;
+                    if (b.stufe == 2) e.schwere = Schwere::Alarm;
+                    if (art.art == Versteck::RunOnce && IstOneDriveAufraeumen(eintrag.wert)) e.schwere = Schwere::Info;
+                }
                 if (art.art == Versteck::Erweiterungen) {
                     e.schwere = Schwere::Warnung;
                     e.detail = L"Im Browser unter den Erweiterungen prüfen und bei Bedarf entfernen.";
@@ -1293,10 +1305,7 @@ bool WatchdogEngine::VomVertrautenInstaller(const Startpruefung& p) const {
         return false;
     const std::wstring eltern = Klein(p.eltern);
     if (eltern.empty() || IstSystemPfad(eltern)) return false;
-    const std::wstring wer = DateiName(eltern);
-    for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"python3.exe",
-                             L"pythonw.exe", L"node.exe", L"electron.exe", L"wscript.exe", L"cscript.exe"})
-        if (wer == k) return false;
+    if (IstBefehlsWerkzeug(eltern)) return false;
     return m_whitelist.IstVertraut(p.eltern) || m_whitelist.HerausgeberVertraut(p.eltern, SignaturPruefen(p.eltern));
 }
 

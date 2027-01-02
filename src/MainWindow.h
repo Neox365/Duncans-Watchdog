@@ -200,6 +200,7 @@ private:
     void WhitelistAufraeumen();
     void OrdnerVertrauen(const std::wstring& ordner);
     void HerstellerVertrauen(const std::wstring& name);
+    static bool VertrauenHilft(const Ereignis& e);          // falsch bei Konsolen im Autostart: da zählt der Befehl
     bool FundVertraut(const Ereignis& e) const;             // laut Whitelist oder Hersteller
     static bool HerstellerZaehlt(const Ereignis& e);        // ist es ein Fund, den ein vertrauter Hersteller erledigt?
     void ZwischenablageLesen();

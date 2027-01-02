@@ -194,7 +194,7 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
     float knopfLinks = Knopf(g, rechts, zeile1 - S(3), L"Gesehen", Sekundaer, Aktion::Gesehen, e.id) - S(8);
     if (e.pid && e.kategorie != Kategorie::Autostart && m_engine.ProzessLaeuft(e.pid))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Prozess beenden", Gefahr, Aktion::ProzessBeenden, e.id, e.pid, e.pfad) - S(8);
-    if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info)
+    if (VertrauenHilft(e) && !e.vertraut && e.schwere != Schwere::Info)
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Vertrauen (Whitelist)", Erfolg, Aktion::Vertrauen, e.id, 0, e.pfad) - S(8);
     if (!e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && QuarantaeneErlaubt(e.pfad))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Quarantäne", Gefahr, Aktion::InQuarantaene, e.id, 0, e.pfad) - S(8);
@@ -203,7 +203,7 @@ void MainWindow::EreignisKarteZeichnen(Graphics& g, const Ereignis& e, const Rec
         WhitelistManager::HerausgeberErlaubt(e.signatur.herausgeber))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Hersteller vertrauen", Erfolg, Aktion::HerstellerVertrauen, e.id, 0,
                            e.signatur.herausgeber) - S(8);
-    else if (!e.pfad.empty() && !e.vertraut && !e.nurBefehl && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
+    else if (VertrauenHilft(e) && !e.vertraut && e.schwere != Schwere::Info && !OrdnerZuBreit(OrdnerVon(e.pfad)))
         knopfLinks = Knopf(g, knopfLinks, zeile1 - S(3), L"Ordner vertrauen", Erfolg, Aktion::OrdnerVertrauen, e.id, 0,
                            OrdnerVon(e.pfad)) - S(8);
     if (e.nurBefehl && e.pfad.empty() && m_ablageNummer && GetClipboardSequenceNumber() == m_ablageNummer)
@@ -508,7 +508,7 @@ void MainWindow::AutostartZeichnen(Graphics& g, float breite, float hoehe) {
         if (y > m_listenRect.GetBottom()) break;
         const AutostartEintrag& a = m_autostart[i];
         RectF karte(m_listenRect.X, y, m_listenRect.Width - S(16), kh);
-        const bool vertraut = !a.ziel.empty() && (m_whitelist.IstVertraut(a.ziel) || m_whitelist.HerausgeberVertraut(a.ziel, a.signatur));
+        const bool vertraut = !a.ziel.empty() && !IstBefehlsWerkzeug(a.ziel) && (m_whitelist.IstVertraut(a.ziel) || m_whitelist.HerausgeberVertraut(a.ziel, a.signatur));
         const uint32_t streifen = !a.aktiv ? farbe::Schlafend
                                 : vertraut || a.signatur.IstSigniert() ? farbe::Sicher : farbe::Warnung;
         RundFuellen(g, karte, S(10), GdiFarbe(farbe::Karte));

@@ -868,7 +868,7 @@ void MainWindow::VertrauenHinzufuegen(const std::wstring& pfad) {
 }
 
 bool MainWindow::HerstellerZaehlt(const Ereignis& e) {
-    if (e.pfad.empty() || e.nurBefehl || e.kategorie == Kategorie::System) return false;
+    if (!VertrauenHilft(e) || e.kategorie == Kategorie::System) return false;
     // Hier meldet sich der Wachhund auch bei vertrauten Herstellern weiter
     for (const wchar_t* t : {L"Fernzugriff", L"Vertrautes Programm wurde verändert", L"Neu: gekaperter", L"Geändert: gekaperter",
                              L"Neu: WMI", L"Geändert: WMI"})
@@ -876,8 +876,12 @@ bool MainWindow::HerstellerZaehlt(const Ereignis& e) {
     return true;
 }
 
+bool MainWindow::VertrauenHilft(const Ereignis& e) {
+    return !e.pfad.empty() && !e.nurBefehl && !(e.kategorie == Kategorie::Autostart && IstBefehlsWerkzeug(e.pfad));
+}
+
 bool MainWindow::FundVertraut(const Ereignis& e) const {
-    if (e.pfad.empty() || e.nurBefehl) return false;
+    if (!VertrauenHilft(e)) return false;
     return m_whitelist.IstVertraut(e.pfad) || (HerstellerZaehlt(e) && m_whitelist.HerausgeberVertraut(e.pfad, e.signatur));
 }
 

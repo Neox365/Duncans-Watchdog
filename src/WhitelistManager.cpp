@@ -1,5 +1,6 @@
 // WhitelistManager.cpp – JSON-Speicherung der Rudel-Whitelist und der Einstellungen
 #include "WhitelistManager.h"
+#include "Befehle.h"
 #include "Common.h"
 #include "Hash.h"
 #include "WatchdogEngine.h"
@@ -307,13 +308,7 @@ bool WhitelistManager::HerausgeberVertraut(const std::wstring& exePfad, const Si
         std::shared_lock lock(m_mutex);
         if (std::find(m_herausgeber.begin(), m_herausgeber.end(), signatur.herausgeber) == m_herausgeber.end()) return false;
     }
-    // Wer beliebige Skripte ausführt, sagt mit seiner Signatur nichts darüber, was er gerade tut
-    const std::wstring name = Klein(DateiName(exePfad));
-    for (const wchar_t* k : {L"cmd.exe", L"powershell.exe", L"pwsh.exe", L"bash.exe", L"sh.exe", L"python.exe", L"python3.exe",
-                             L"pythonw.exe", L"py.exe", L"pyw.exe", L"node.exe", L"electron.exe", L"wscript.exe", L"cscript.exe",
-                             L"mshta.exe", L"java.exe", L"javaw.exe", L"ruby.exe", L"perl.exe", L"php.exe", L"deno.exe", L"bun.exe"})
-        if (name == k) return false;
-    return !BeginntMit(name, L"autohotkey") && !BeginntMit(name, L"autoit");
+    return !IstBefehlsWerkzeug(exePfad);
 }
 
 std::vector<std::wstring> WhitelistManager::Herausgeber() const {

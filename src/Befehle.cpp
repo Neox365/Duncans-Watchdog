@@ -264,6 +264,37 @@ Befehlsbefund TextBeurteilen(const std::wstring& text, std::wstring& zeile) {
     return bester;
 }
 
+bool IstBefehlsWerkzeug(const std::wstring& pfad) {
+    std::wstring name = Klein(DateiName(pfad));
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, L".exe") == 0) name.resize(name.size() - 4);
+    for (const wchar_t* k : {L"cmd", L"powershell", L"powershell_ise", L"pwsh", L"conhost", L"wt", L"windowsterminal", L"bash", L"sh",
+                             L"wsl", L"py", L"pyw", L"node", L"electron", L"deno", L"bun", L"java", L"javaw", L"ruby", L"rubyw",
+                             L"perl", L"php", L"wscript", L"cscript", L"mshta", L"rundll32", L"regsvr32", L"msiexec", L"wmic",
+                             L"forfiles", L"pcalua", L"certutil", L"bitsadmin", L"schtasks", L"installutil", L"regasm", L"regsvcs",
+                             L"msbuild"})
+        if (name == k) return true;
+    // python, pythonw, python3, python3.12 – aber nicht das Installationsprogramm python-3.12.1-amd64
+    if (BeginntMit(name, L"python") && name.find_first_not_of(L"w.0123456789", 6) == std::wstring::npos) return true;
+    return BeginntMit(name, L"autohotkey") || BeginntMit(name, L"autoit");
+}
+
+bool IstOneDriveAufraeumen(const std::wstring& befehlszeile) {
+    // Nur exakt diese Form, alles andere könnte einen zweiten Befehl verstecken
+    wchar_t system[MAX_PATH] = {}, lokal[MAX_PATH] = {};
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return false;
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", lokal, MAX_PATH);
+    if (!n || n >= MAX_PATH) return false;
+    const std::wstring z = Klein(befehlszeile);
+    const std::wstring ordner = Klein(lokal) + L"\\microsoft\\onedrive\\";
+    for (const wchar_t* was : {L"del /q \"", L"rmdir /s /q \""}) {
+        const std::wstring anfang = Klein(system) + L"\\cmd.exe /q /c " + was + ordner;
+        if (!BeginntMit(z, anfang) || z.size() < anfang.size() + 2 || z.back() != L'"') continue;
+        const std::wstring rest = z.substr(anfang.size(), z.size() - anfang.size() - 1);
+        return rest.find_first_of(L"\"%&|<>^!/\r\n") == std::wstring::npos && !Enthaelt(rest, L"..");
+    }
+    return false;
+}
+
 std::wstring BefehlsKennung(const std::wstring& programm, const std::wstring& befehlszeile) {
     uint64_t h = 14695981039346656037ULL; // FNV-1a
     bool zahl = false;
